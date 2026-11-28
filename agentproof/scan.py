@@ -4,7 +4,8 @@ from collections import defaultdict
 import json
 import sys
 
-from .gitio import ScanError, changes, read_blob, resolve
+from .coverage import compare_coverage
+from .gitio import ScanError, changes, read_blob, read_root_file, resolve
 from .protected import protected_finding, protected_paths
 from .testsyntax import tests_in
 
@@ -17,28 +18,48 @@ def test_path(path):
     return name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
 
 
-def read_tests(repo, oid, mode):
-    if mode == "000000":
-        return {}
-    return tests_in(read_blob(repo, oid))
+def collect_coverage(repo, base, head, report):
+    # A recursive Git diff represents a file-to-directory change as delete plus children.
+    path = ".coveragerc"
+    values = []
+    for side, commit in (("base", base), ("head", head)):
+        try:
+            values.append(read_root_file(repo, commit, path))
+        except ScanError as exc:
+            report["incomplete"].append({"path": path, "side": side, "reason": str(exc)})
+    if len(values) == 2:
+        findings, errors = compare_coverage(path, *values)
+        report["findings"].extend(findings)
+        report["incomplete"].extend(errors)
 
 
-def collect(repo, change, report, before, after, ambiguous):
-    snapshots = []
+def snapshots(repo, change, incomplete, parse):
+    values = []
     for side, oid, mode in (("base", change.old_oid, change.old_mode),
                             ("head", change.new_oid, change.new_mode)):
         try:
-            snapshots.append(read_tests(repo, oid, mode))
+            if mode == "000000":
+                values.append(None)
+                continue
+            if mode not in ("100644", "100755"):
+                raise ScanError("expected a regular file")
+            source = read_blob(repo, oid)
+            values.append(parse(source))
         except (ScanError, SyntaxError, ValueError, RecursionError) as exc:
             reason = str(exc) if isinstance(exc, ScanError) else "could not parse a snapshot"
             entry = {"path": change.path, "side": side, "reason": reason}
             if isinstance(exc, SyntaxError) and exc.lineno and exc.lineno > 0:
                 entry["line"] = exc.lineno
-            report["incomplete"].append(entry)
-    if len(snapshots) != 2:
+            incomplete.append(entry)
+    return values if len(values) == 2 else None
+
+
+def collect(repo, change, report, before, after, ambiguous):
+    pair = snapshots(repo, change, report["incomplete"], tests_in)
+    if pair is None:
         return
     report["compared_files"] += 1
-    old, new = snapshots
+    old, new = (value or {} for value in pair)
     for name in old.keys() | new.keys():
         old_defs, new_defs = old.get(name, []), new.get(name, [])
         if len(old_defs) > 1 or len(new_defs) > 1:
@@ -116,20 +137,26 @@ def scan(repo, base, head, protect=()):
     before, after, ambiguous = {}, {}, set()
     protected = protected_paths(repo, base, protect)
     paths = []
+    coverage_changed = False
     for change in changes(repo, base, head):
         item = protected_finding(change, protected)
         if item is not None:
             report["findings"].append(item)
+        if change.path == ".coveragerc" or change.path.startswith(".coveragerc/"):
+            coverage_changed = True
         if test_path(change.path):
             paths.append(change)
             if len(paths) > MAX_FILES:
                 raise ScanError(f"more than {MAX_FILES} changed test paths")
+    if coverage_changed:
+        collect_coverage(repo, base, head, report)
     for change in paths:
         if not change.is_regular:
             report["skipped_nonregular"] += 1
             continue
         collect(repo, change, report, before, after, ambiguous)
-    report["findings"].extend(compare(before, after, ambiguous, report["incomplete"]))
+    test_incomplete = any(test_path(error["path"]) for error in report["incomplete"])
+    report["findings"].extend(compare(before, after, ambiguous, test_incomplete))
     report["findings"].sort(key=lambda item: (item["path"], item.get("test", ""), item["rule"]))
     return report
 
@@ -144,6 +171,12 @@ def show(report):
             print(f"AP-P001 {ascii(item['path'])}: {item['change_type']} "
                   f"base {item['old_mode']} {item['old_oid']} -> "
                   f"head {item['new_mode']} {item['new_oid']}")
+            continue
+        if item["rule"] == "AP-P002":
+            candidate = ("removed at head" if item["after"] is None
+                         else f"head line {item['head_line']} = {item['after']}")
+            print(f"AP-P002 {ascii(item['path'])} {item['key']} {item['change_type']}: "
+                  f"base line {item['base_line']} = {item['before']} -> {candidate}")
             continue
         if item["rule"] == "AP-T002":
             side = "base"
