@@ -1,8 +1,13 @@
-"""Compare the explicit [report] fail_under setting in a root .coveragerc."""
+"""Compare explicit coverage floors committed in supported root config files."""
 import configparser
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 import re
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10 still supports the default INI analysis.
+    tomllib = None
 
 
 OPTION = re.compile(r"([^:=]+)[:=]")
@@ -20,7 +25,7 @@ class InvalidConfig(ValueError):
 class Threshold:
     literal: str
     value: Decimal
-    line: int
+    line: int | None
 
 
 def option_lines(text, parser):
@@ -99,12 +104,36 @@ def threshold(source):
     return Threshold(literal, value, line)
 
 
+def toml_threshold(source):
+    if source is None:
+        return None
+    try:
+        node = tomllib.loads(source.decode("utf-8"), parse_float=Decimal)
+    except (ValueError, InvalidOperation, RecursionError) as exc:
+        raise InvalidConfig("invalid UTF-8 TOML or unsupported value") from exc
+    for key in ("tool", "coverage", "report", "fail_under"):
+        if not isinstance(node, dict):
+            raise InvalidConfig("expected a TOML table in tool.coverage.report")
+        if key not in node:
+            return None
+        node = node[key]
+    if type(node) not in (int, Decimal):
+        raise InvalidConfig("expected a literal numeric threshold")
+    value = Decimal(node)
+    if not value.is_finite() or not 0 <= value <= 100:
+        raise InvalidConfig("expected a finite threshold between 0 and 100")
+    # The public TOML parser does not attach source positions to values.
+    return Threshold(str(value), value, None)
+
+
 def compare_coverage(path: str, old: bytes | None, new: bytes | None) -> tuple[list[dict], list[dict]]:
+    reader = toml_threshold if path == "pyproject.toml" else threshold
+    key = "tool.coverage.report.fail_under" if path == "pyproject.toml" else "report.fail_under"
     snapshots = []
     incomplete = []
     for side, source in (("base", old), ("head", new)):
         try:
-            snapshots.append(threshold(source))
+            snapshots.append(reader(source))
         except InvalidConfig as exc:
             issue = {"path": path, "side": side, "reason": str(exc)}
             if exc.line is not None:
@@ -116,7 +145,7 @@ def compare_coverage(path: str, old: bytes | None, new: bytes | None) -> tuple[l
     if before is None or (after is not None and after.value >= before.value):
         return [], []
     return [{
-        "rule": "AP-P002", "level": "advisory", "path": path, "key": "report.fail_under",
+        "rule": "AP-P002", "level": "advisory", "path": path, "key": key,
         "change_type": "removed" if after is None else "lowered",
         "before": before.literal, "after": after.literal if after else None,
         "base_line": before.line, "head_line": after.line if after else None,
