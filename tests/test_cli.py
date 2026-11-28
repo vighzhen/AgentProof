@@ -1,39 +1,21 @@
 import json
-from pathlib import Path
-import subprocess
-import sys
-import tempfile
-import unittest
+
+if __package__:
+    from .git_fixture import GitFixture
+else:
+    from git_fixture import GitFixture
 
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
-class CliTest(unittest.TestCase):
+class CliTest(GitFixture):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.repo = Path(tmp.name)
-        self.git("init", "-q")
-        self.git("config", "user.email", "test@example.invalid")
-        self.git("config", "user.name", "Synthetic Test")
+        super().setUp()
         self.path = self.repo / "test_sample space.py"
 
-    def git(self, *args):
-        return subprocess.check_output(["git", "-C", self.repo, *args], text=True)
-
     def commit(self, content):
-        self.path.write_text(content, encoding="utf-8")
-        self.git("add", "--", self.path.name)
-        self.git("commit", "-qm", "test fixture")
-        return self.git("rev-parse", "HEAD").strip()
+        return super().commit({self.path.name: content})
 
     def run_scan(self, base):
-        result = subprocess.run(
-            [sys.executable, "-m", "agentproof", "--repo", str(self.repo),
-             "--base", base, "--format", "json"],
-            cwd=ROOT, capture_output=True, text=True, check=False, timeout=30,
-        )
+        result = self.scan(base)
         return result.returncode, json.loads(result.stdout)
 
     def test_drop_one_assert_is_advisory(self):

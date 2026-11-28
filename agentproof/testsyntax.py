@@ -1,0 +1,77 @@
+"""Collect syntactic evidence from Python test definitions without importing them."""
+import ast
+from copy import copy
+from dataclasses import dataclass
+from hashlib import sha256
+
+
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+NEW_SCOPE = (*FUNCTIONS, ast.ClassDef, ast.Lambda)
+
+
+@dataclass(frozen=True, slots=True)
+class Test:
+    line: int
+    asserts: int
+    skip: tuple[str, int] | None
+    fingerprint: bytes
+
+
+def bare_assertions(function):
+    nodes = list(function.body)
+    count = 0
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, NEW_SCOPE):
+            continue
+        if isinstance(node, ast.Assert):
+            count += 1
+        nodes.extend(ast.iter_child_nodes(node))
+    return count
+
+
+def skip_marker(decorator):
+    target = decorator.func if isinstance(decorator, ast.Call) else decorator
+    if not isinstance(target, ast.Attribute) or target.attr != "skip":
+        return None
+    owner = target.value
+    if isinstance(owner, ast.Name) and owner.id == "unittest":
+        return "unittest.skip", decorator.lineno
+    if (isinstance(owner, ast.Attribute) and owner.attr == "mark"
+            and isinstance(owner.value, ast.Name) and owner.value.id == "pytest"):
+        return "pytest.mark.skip", decorator.lineno
+    return None
+
+
+def describe(function, class_skip=None):
+    normalized = copy(function)
+    normalized.name = ""
+    normalized.decorator_list = []
+    direct_skip = None
+    for decorator in function.decorator_list:
+        marker = skip_marker(decorator)
+        if marker is None:
+            normalized.decorator_list.append(decorator)
+        elif direct_skip is None:
+            direct_skip = marker
+    # ast.dump omits source locations, so formatting and line shifts do not affect pairing.
+    digest = sha256(ast.dump(normalized).encode("utf-8")).digest()
+    return Test(function.lineno, bare_assertions(function), direct_skip or class_skip, digest)
+
+
+def tests_in(source: bytes) -> dict[str, list[Test]]:
+    entries = {}
+    for node in ast.parse(source).body:
+        if isinstance(node, FUNCTIONS) and node.name.startswith("test_"):
+            entries.setdefault(node.name, []).append(describe(node))
+        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+            class_skip = None
+            for decorator in node.decorator_list:
+                class_skip = skip_marker(decorator)
+                if class_skip:
+                    break
+            for method in node.body:
+                if isinstance(method, FUNCTIONS) and method.name.startswith("test_"):
+                    key = node.name + "." + method.name
+                    entries.setdefault(key, []).append(describe(method, class_skip))
+    return entries

@@ -1,98 +1,15 @@
-"""Offline advisory checker. Never executes content from either revision."""
+"""Compare two Git commits for reviewable changes to Python tests."""
 import argparse
-import ast
-from collections import Counter
+from collections import defaultdict
+from itertools import islice
 import json
-import os
-import re
-import subprocess
 import sys
 
-
-class ScanError(Exception):
-    """The comparison could not be completed."""
+from .gitio import ScanError, changes, read_blob, resolve
+from .testsyntax import tests_in
 
 
 MAX_FILES = 250
-MAX_BLOB = 512 * 1024
-OID = re.compile(rb"[a-f0-9]{40}|[a-f0-9]{64}")
-
-
-def git(repo, *args):
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
-    env["GIT_ALLOW_PROTOCOL"] = ""
-    env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1")
-    try:
-        result = subprocess.run(
-            ["git", "--no-replace-objects", "--literal-pathspecs", "-C", repo, *args],
-            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=12,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ScanError("Git unavailable or timed out") from exc
-    if result.returncode:
-        raise ScanError(f"Git {args[0]} failed (exit {result.returncode})")
-    return result.stdout
-
-
-def resolve(repo, ref):
-    oid = git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").strip()
-    if not OID.fullmatch(oid):
-        raise ScanError("Git did not resolve exactly one commit")
-    return oid.decode("ascii")
-
-
-def snapshot(repo, path, oid):
-    entry = git(repo, "ls-tree", "-z", oid, "--", path)
-    if entry.count(b"\0") != 1 or b"\t" not in entry:
-        raise ScanError("expected one literal tree entry")
-    metadata, _ = entry[:-1].split(b"\t", 1)
-    mode, kind, blob = metadata.split()
-    if mode not in (b"100644", b"100755") or kind != b"blob":
-        return None
-    if not OID.fullmatch(blob):
-        raise ScanError("invalid blob identity")
-    name = blob.decode("ascii")
-    size = int(git(repo, "cat-file", "-s", name))
-    if size > MAX_BLOB:
-        raise ScanError("test file exceeds size limit")
-    return git(repo, "cat-file", "blob", name)
-
-
-FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
-NEW_SCOPE = (*FUNCTIONS, ast.ClassDef, ast.Lambda)
-
-
-def bare_assertions(function):
-    nodes = list(function.body)
-    count = 0
-    while nodes:
-        node = nodes.pop()
-        if isinstance(node, NEW_SCOPE):
-            continue
-        if isinstance(node, ast.Assert):
-            count += 1
-        nodes.extend(ast.iter_child_nodes(node))
-    return count
-
-
-def tests_in(source):
-    top = ast.parse(source)
-    entries = []
-    for node in top.body:
-        if isinstance(node, FUNCTIONS) and node.name.startswith("test_"):
-            entries.append((node.name, node))
-        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-            entries.extend(
-                (node.name + "." + method.name, method)
-                for method in node.body
-                if isinstance(method, FUNCTIONS) and method.name.startswith("test_")
-            )
-    counts = Counter(key for key, _ in entries)
-    return {
-        key: (node.lineno, bare_assertions(node))
-        for key, node in entries if counts[key] == 1
-    }
 
 
 def test_path(path):
@@ -100,41 +17,138 @@ def test_path(path):
     return name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
 
 
-def scan(repo, base, head):
-    base = resolve(repo, base)
-    head = resolve(repo, head)
-    output = git(
-        repo, "diff-tree", "-r", "--no-commit-id", "--no-renames", "--no-ext-diff",
-        "--no-textconv", "--name-only", "-z", "--diff-filter=M", base, head, "--",
-    )
-    paths = [p for p in map(os.fsdecode, output.split(b"\0")) if test_path(p)]
-    if len(paths) > MAX_FILES:
-        raise ScanError("too many modified test files")
-    report = {"schema_version": 1, "base": base, "head": head,
-              "findings": [], "incomplete": [], "compared_files": 0,
-              "skipped_nonregular": 0}
-    for path in paths:
+def read_tests(repo, oid, mode):
+    if mode == "000000":
+        return {}
+    return tests_in(read_blob(repo, oid))
+
+
+def collect(repo, change, report, before, after, ambiguous):
+    snapshots = []
+    for side, oid, mode in (("base", change.old_oid, change.old_mode),
+                            ("head", change.new_oid, change.new_mode)):
         try:
-            old, new = snapshot(repo, path, base), snapshot(repo, path, head)
-            if old is None or new is None:
-                report["skipped_nonregular"] += 1
-                continue
-            before, after = tests_in(old), tests_in(new)
+            snapshots.append(read_tests(repo, oid, mode))
         except (ScanError, SyntaxError, ValueError, RecursionError) as exc:
             reason = str(exc) if isinstance(exc, ScanError) else "could not parse a snapshot"
-            report["incomplete"].append({"path": path, "reason": reason})
+            entry = {"path": change.path, "side": side, "reason": reason}
+            if isinstance(exc, SyntaxError) and exc.lineno and exc.lineno > 0:
+                entry["line"] = exc.lineno
+            report["incomplete"].append(entry)
+    if len(snapshots) != 2:
+        return
+    report["compared_files"] += 1
+    old, new = snapshots
+    for name in old.keys() | new.keys():
+        old_defs, new_defs = old.get(name, []), new.get(name, [])
+        if len(old_defs) > 1 or len(new_defs) > 1:
+            ambiguous.update(test.fingerprint for test in old_defs + new_defs)
             continue
-        report["compared_files"] += 1
-        for key in sorted(before.keys() & after.keys()):
-            old_line, old_count = before[key]
-            new_line, new_count = after[key]
-            if new_count < old_count:
-                report["findings"].append({
-                    "rule": "AP-T001", "level": "advisory", "path": path,
-                    "test": key, "base_line": old_line, "head_line": new_line,
-                    "before": old_count, "after": new_count,
-                })
+        key = (change.path, name)
+        if old_defs:
+            before[key] = old_defs[0]
+        if new_defs:
+            after[key] = new_defs[0]
+
+
+def finding(rule, key, base_line, head_line, **evidence):
+    path, name = key
+    return {"rule": rule, "level": "advisory", "path": path, "test": name,
+            "base_line": base_line, "head_line": head_line, **evidence}
+
+
+def skip_added(findings, key, new, old_key=None, old=None):
+    if new.skip is None or (old is not None and old.skip is not None):
+        return
+    marker, line = new.skip
+    item = finding("AP-T003", key, old.line if old else None, line, marker=marker)
+    if old_key is not None and old_key != key:
+        item.update(base_path=old_key[0], base_test=old_key[1])
+    findings.append(item)
+
+
+def group_by_implementation(tests):
+    groups = defaultdict(list)
+    for key, test in tests.items():
+        groups[test.fingerprint].append(key)
+    return groups
+
+
+def compare(before, after, ambiguous, incomplete):
+    findings = []
+    for key in before.keys() & after.keys():
+        old, new = before.pop(key), after.pop(key)
+        if new.asserts < old.asserts:
+            findings.append(finding("AP-T001", key, old.line, new.line,
+                                    before=old.asserts, after=new.asserts))
+        skip_added(findings, key, new, key, old)
+
+    # Any unreadable changed test path could be the other half of a move.
+    if not incomplete:
+        old_groups, new_groups = group_by_implementation(before), group_by_implementation(after)
+        for digest in (old_groups.keys() | new_groups.keys()) - ambiguous:
+            removed, added = old_groups[digest], new_groups[digest]
+            if not added:
+                for key in removed:
+                    findings.append(finding("AP-T002", key, before[key].line, None))
+            elif not removed:
+                for key in added:
+                    skip_added(findings, key, after[key])
+            elif len(removed) == len(added) == 1:
+                old_key, new_key = removed[0], added[0]
+                skip_added(findings, new_key, after[new_key], old_key, before[old_key])
+            # Multiple indistinguishable candidates cannot establish a move or deletion.
+
+    return sorted(findings, key=lambda item: (item["path"], item["test"], item["rule"]))
+
+
+def scan(repo, base, head):
+    try:
+        base = resolve(repo, base)
+    except ScanError as exc:
+        raise ScanError(f"cannot resolve base {ascii(base)} locally: {exc}") from exc
+    try:
+        head = resolve(repo, head)
+    except ScanError as exc:
+        raise ScanError(f"cannot resolve head {ascii(head)} locally: {exc}") from exc
+    report = {"schema_version": 1, "base": base, "head": head,
+              "findings": [], "incomplete": [], "compared_files": 0, "skipped_nonregular": 0}
+    before, after, ambiguous = {}, {}, set()
+    matching = (change for change in changes(repo, base, head) if test_path(change.path))
+    paths = list(islice(matching, MAX_FILES + 1))
+    if len(paths) > MAX_FILES:
+        raise ScanError(f"more than {MAX_FILES} changed test paths")
+    for change in paths:
+        if not change.is_regular:
+            report["skipped_nonregular"] += 1
+            continue
+        collect(repo, change, report, before, after, ambiguous)
+    report["findings"] = compare(before, after, ambiguous, report["incomplete"])
     return report
+
+
+def show(report):
+    print(f"base {report['base']} -> head {report['head']}")
+    print(f"{report['compared_files']} test path(s) compared, "
+          f"{len(report['findings'])} advisory finding(s), "
+          f"{report['skipped_nonregular']} nonregular path(s) skipped")
+    for item in report["findings"]:
+        if item["rule"] == "AP-T002":
+            side = "base"
+            message = "baseline test definition has no matching candidate"
+        else:
+            side = "head"
+            if item["rule"] == "AP-T001":
+                message = f"bare assert count {item['before']} -> {item['after']}"
+            else:
+                message = f"new explicit skip decorator @{item['marker']}"
+        print(f"{item['rule']} {side} {ascii(item['path'])}:{item[side + '_line']} "
+              f"{ascii(item['test'])}: {message}")
+    for item in report["incomplete"]:
+        location = ascii(item["path"])
+        if "line" in item:
+            location += f":{item['line']}"
+        print(f"incomplete: {item['side']} {location}: {item['reason']}", file=sys.stderr)
 
 
 def main(argv=None):
@@ -155,12 +169,5 @@ def main(argv=None):
     if args.format == "json":
         print(json.dumps(report, indent=2))
     else:
-        print(f"{report['compared_files']} test file(s) compared; "
-              f"{len(report['findings'])} advisory finding(s)")
-        for item in report["findings"]:
-            print(f"{item['rule']} {ascii(item['path'])}:{item['head_line']} "
-                  f"{ascii(item['test'])}: bare assert count "
-                  f"{item['before']} -> {item['after']}")
-        for item in report["incomplete"]:
-            print(f"incomplete: {ascii(item['path'])}: {item['reason']}", file=sys.stderr)
+        show(report)
     return 2 if report["incomplete"] else 0
