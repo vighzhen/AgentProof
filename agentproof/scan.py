@@ -1,9 +1,12 @@
 """Compare two local Git commits for reviewable changes."""
 import argparse
+import ast
 from collections import defaultdict
 import json
 import sys
+import warnings
 
+from .catches import compare_catches
 from .coverage import compare_coverage
 from .gitio import ScanError, changes, read_blob, read_root_file, resolve
 from .protected import protected_finding, protected_paths
@@ -54,22 +57,45 @@ def snapshots(repo, change, incomplete, parse):
     return values if len(values) == 2 else None
 
 
-def collect(repo, change, report, before, after, ambiguous):
-    pair = snapshots(repo, change, report["incomplete"], tests_in)
-    if pair is None:
-        return
-    report["compared_files"] += 1
-    old, new = (value or {} for value in pair)
+def parse_python(source, include_tests):
+    # The parser can issue warnings containing excerpts. Reports carry locations only.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        tree = ast.parse(source)
+    return tree, tests_in(tree) if include_tests else {}
+
+
+def remember_tests(path, old, new, before, after, ambiguous):
     for name in old.keys() | new.keys():
         old_defs, new_defs = old.get(name, []), new.get(name, [])
         if len(old_defs) > 1 or len(new_defs) > 1:
             ambiguous.update(test.fingerprint for test in old_defs + new_defs)
             continue
-        key = (change.path, name)
+        key = (path, name)
         if old_defs:
             before[key] = old_defs[0]
         if new_defs:
             after[key] = new_defs[0]
+
+
+def collect_python(repo, change, report, before, after, ambiguous):
+    is_test = test_path(change.path)
+    pair = snapshots(repo, change, report["incomplete"], lambda src: parse_python(src, is_test))
+    if pair is None:
+        return
+    (old_tree, old_tests), (new_tree, new_tests) = (value or (None, {}) for value in pair)
+    if is_test:
+        report["compared_files"] += 1
+        remember_tests(change.path, old_tests, new_tests, before, after, ambiguous)
+    if old_tree is None or new_tree is None:
+        return
+    try:
+        report["findings"].extend(compare_catches(change.path, old_tree, new_tree))
+    except RecursionError:
+        report["incomplete"].append({"path": change.path, "side": "comparison",
+                                     "reason": "syntax tree exceeds comparison depth"})
+        return
+    report["compared_python_pairs"] += 1
 
 
 def finding(rule, key, base_line, head_line, **evidence):
@@ -120,7 +146,7 @@ def compare(before, after, ambiguous, incomplete):
                 skip_added(findings, new_key, after[new_key], old_key, before[old_key])
             # Multiple indistinguishable candidates cannot establish a move or deletion.
 
-    return sorted(findings, key=lambda item: (item["path"], item["test"], item["rule"]))
+    return findings
 
 
 def scan(repo, base, head, protect=()):
@@ -133,7 +159,8 @@ def scan(repo, base, head, protect=()):
     except ScanError as exc:
         raise ScanError(f"cannot resolve head {ascii(head)} locally: {exc}") from exc
     report = {"schema_version": 1, "base": base, "head": head,
-              "findings": [], "incomplete": [], "compared_files": 0, "skipped_nonregular": 0}
+              "findings": [], "incomplete": [], "compared_files": 0, "compared_python_pairs": 0,
+              "skipped_nonregular": 0}
     before, after, ambiguous = {}, {}, set()
     protected = protected_paths(repo, base, protect)
     paths = []
@@ -144,26 +171,29 @@ def scan(repo, base, head, protect=()):
             report["findings"].append(item)
         if change.path == ".coveragerc" or change.path.startswith(".coveragerc/"):
             coverage_changed = True
-        if test_path(change.path):
+        paired_python = (change.path.endswith(".py") and change.old_mode != "000000"
+                         and change.new_mode != "000000" and change.old_oid != change.new_oid)
+        if test_path(change.path) or paired_python:
             paths.append(change)
             if len(paths) > MAX_FILES:
-                raise ScanError(f"more than {MAX_FILES} changed test paths")
+                raise ScanError(f"more than {MAX_FILES} changed Python paths in scope")
     if coverage_changed:
         collect_coverage(repo, base, head, report)
     for change in paths:
         if not change.is_regular:
             report["skipped_nonregular"] += 1
             continue
-        collect(repo, change, report, before, after, ambiguous)
+        collect_python(repo, change, report, before, after, ambiguous)
     test_incomplete = any(test_path(error["path"]) for error in report["incomplete"])
     report["findings"].extend(compare(before, after, ambiguous, test_incomplete))
-    report["findings"].sort(key=lambda item: (item["path"], item.get("test", ""), item["rule"]))
+    report["findings"].sort(key=lambda item: (item["path"], item.get("test", item.get("scope", "")),
+                                              item["rule"], item.get("head_line") or 0))
     return report
 
 
 def show(report):
     print(f"base {report['base']} -> head {report['head']}")
-    print(f"{report['compared_files']} test path(s) compared, "
+    print(f"{report['compared_files']} test path(s), {report['compared_python_pairs']} Python pair(s), "
           f"{len(report['findings'])} advisory finding(s), "
           f"{report['skipped_nonregular']} nonregular path(s) skipped")
     for item in report["findings"]:
@@ -171,6 +201,11 @@ def show(report):
             print(f"AP-P001 {ascii(item['path'])}: {item['change_type']} "
                   f"base {item['old_mode']} {item['old_oid']} -> "
                   f"head {item['new_mode']} {item['new_oid']}")
+            continue
+        if item["rule"] == "AP-C001":
+            print(f"AP-C001 {ascii(item['path'])} {ascii(item['scope'])}: "
+                  f"base line {item['base_line']} -> head line {item['head_line']}, "
+                  f"new silent handler ({item['catch']}, {item['fallback']})")
             continue
         if item["rule"] == "AP-P002":
             candidate = ("removed at head" if item["after"] is None
