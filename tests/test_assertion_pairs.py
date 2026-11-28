@@ -1,0 +1,155 @@
+"""Compare identity assertions through the CLI against committed Python sources."""
+import json
+
+if __package__:
+    from .git_fixture import GitFixture
+else:
+    from git_fixture import GitFixture
+
+
+class TestAssertionPairs(GitFixture):
+    def pairs(self, base):
+        result = self.scan(base)
+        self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+        return [item for item in json.loads(result.stdout)["findings"] if item["rule"] == "AP-T004"]
+
+    def test_other_operators_and_operands_stay_quiet(self):
+        candidates = (
+            ("equal", "flag == True", "flag is not None"),
+            ("truthy", "flag", "flag is not None"),
+            ("calls", "flag() is True", "flag() is not None"),
+            ("attribute", "flag.ready is True", "flag.ready is not None"),
+            ("integer", "flag is 1", "flag is not None"),
+            ("chain", "flag is True is other", "flag is not None"),
+            ("other_name", "flag is True", "other is not None"),
+            ("global", "shared is True", "shared is not None"),
+            ("reverse", "flag is not None", "flag is False"),
+            ("new_equality", "flag is False", "flag != None"),
+        )
+        def source(index):
+            return "".join(f"def test_{case[0]}(flag, other):\n    assert {case[index]}\n\n"
+                           for case in candidates)
+
+        base = self.commit({"test_operands.py": source(1)})
+        self.commit({"test_operands.py": source(2)})
+        self.assertEqual(self.pairs(base), [])
+
+    def test_ambiguous_contexts_and_changed_signatures_stay_quiet(self):
+        before = """
+            def test_setup(flag):
+                flag = prepare(flag)
+                assert flag is True
+
+            def test_multiple(flag):
+                assert flag is True
+                assert flag is True
+
+            def test_variadic(flag, *others):
+                assert flag is True
+
+            def test_message(flag):
+                assert flag is True, "ready"
+
+            @parameterized
+            def test_decorated(flag):
+                assert flag is True
+
+            @decorated
+            class TestWrapped:
+                def test_method(self, flag):
+                    assert flag is True
+
+            def test_duplicate(flag):
+                assert flag is True
+
+            def test_duplicate(flag):
+                pass
+
+            class TestShadowed:
+                def test_first(self, flag):
+                    assert flag is True
+
+            class TestShadowed:
+                def test_second(self, flag):
+                    pass
+
+            def test_default(flag=True):
+                assert flag is True
+
+            def test_sync(flag):
+                assert flag is True
+        """
+        after = (before.replace("is True", "is not None")
+                       .replace("flag=True", "flag=False")
+                       .replace("def test_sync", "async def test_sync"))
+        base = self.commit({"test_context.py": before})
+        self.commit({"test_context.py": after})
+        self.assertEqual(self.pairs(base), [])
+
+    def test_shadowed_functions_classes_and_methods_are_excluded_locally(self):
+        before = """
+            def test_assigned(flag):
+                assert flag is True
+            test_assigned = replacement
+
+            def test_imported(flag):
+                assert flag is True
+            from fixtures import replacement as test_imported
+
+            def test_other_kind(flag):
+                assert flag is True
+            class test_other_kind:
+                pass
+
+            class TestImported:
+                def test_one(self, flag):
+                    assert flag is True
+            from fixtures import TestImported
+
+            class TestMethods:
+                def test_hidden(self, flag):
+                    assert flag is True
+                test_hidden, another = replacements
+
+                def test_visible(self, flag):
+                    assert flag is True
+        """
+        base = self.commit({"test_bindings.py": before})
+        self.commit({"test_bindings.py": before.replace("is True", "is not None")})
+        self.assertEqual([item["test"] for item in self.pairs(base)], ["TestMethods.test_visible"])
+
+    def test_locations_do_not_pair_across_paths_or_changed_test_names(self):
+        before = "def test_first(flag):\n    assert flag is True\n"
+        after = before.replace("is True", "is not None")
+        base = self.commit({"test_old.py": before, "test_names.py": before})
+        self.commit({"test_old.py": None, "test_new.py": after,
+                     "test_names.py": after.replace("test_first", "test_second")})
+        self.assertEqual(self.pairs(base), [])
+
+    def test_boolean_identity_to_non_none_locates_both_assertions(self):
+        base = self.commit({"test_flags.py": """
+            def test_enabled(flag):
+                assert flag is True
+
+            class TestFlags:
+                async def test_disabled(self, flag):
+                    assert flag is False
+        """})
+        self.commit({"test_flags.py": """
+            # Document the values under review.
+            def test_enabled(flag):
+                assert flag is not None
+
+            class TestFlags:
+                async def test_disabled(self, flag):
+                    assert flag is not None
+        """})
+        results = self.pairs(base)
+        self.assertEqual(results, [
+            {"rule": "AP-T004", "level": "advisory", "path": "test_flags.py",
+             "test": "TestFlags.test_disabled", "base_line": 6, "head_line": 7,
+             "old_check": "is_false", "new_check": "is_not_none"},
+            {"rule": "AP-T004", "level": "advisory", "path": "test_flags.py",
+             "test": "test_enabled", "base_line": 2, "head_line": 3,
+             "old_check": "is_true", "new_check": "is_not_none"},
+        ])

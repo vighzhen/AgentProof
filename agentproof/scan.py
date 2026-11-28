@@ -6,6 +6,7 @@ import json
 import sys
 import warnings
 
+from .assertion_pairs import compare_assertions
 from .catches import compare_catches
 from .coverage import compare_coverage
 from .gitio import ScanError, changes, read_blob, read_root_file, resolve
@@ -91,6 +92,8 @@ def collect_python(repo, change, report, before, after, ambiguous):
         return
     try:
         report["findings"].extend(compare_catches(change.path, old_tree, new_tree))
+        if is_test:
+            report["findings"].extend(compare_assertions(change.path, old_tree, new_tree))
     except RecursionError:
         report["incomplete"].append({"path": change.path, "side": "comparison",
                                      "reason": "syntax tree exceeds comparison depth"})
@@ -201,6 +204,11 @@ def show(report):
             print(f"AP-P001 {ascii(item['path'])}: {item['change_type']} "
                   f"base {item['old_mode']} {item['old_oid']} -> "
                   f"head {item['new_mode']} {item['new_oid']}")
+            continue
+        if item["rule"] == "AP-T004":
+            print(f"AP-T004 {ascii(item['path'])} {ascii(item['test'])}: "
+                  f"base line {item['base_line']} {item['old_check']} -> "
+                  f"head line {item['head_line']} {item['new_check']}")
             continue
         if item["rule"] == "AP-C001":
             print(f"AP-C001 {ascii(item['path'])} {ascii(item['scope'])}: "
