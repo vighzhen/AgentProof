@@ -74,5 +74,17 @@ def changes(repo, base, head):
 def read_blob(repo, oid):
     size = int(_git(repo, "cat-file", "-s", oid))
     if size > MAX_BLOB:
-        raise ScanError("test file exceeds size limit")
+        raise ScanError("file exceeds size limit")
     return _git(repo, "cat-file", "blob", oid)
+
+
+def read_root_file(repo, revision, path):
+    """Read one literal root entry, returning None only when it is absent."""
+    entry = _git(repo, "ls-tree", "--full-tree", "-z", revision, "--", path)
+    if not entry:
+        return None
+    header, _, name = entry.partition(b"\t")
+    match = re.fullmatch(rb"(?:100644|100755) blob (" + OID + rb")", header)
+    if not match or name != path.encode("utf-8") + b"\0":
+        raise ScanError("expected a regular file in the commit root")
+    return read_blob(repo, match[1].decode("ascii"))

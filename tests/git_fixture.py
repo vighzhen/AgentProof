@@ -39,11 +39,12 @@ class GitFixture(unittest.TestCase):
         self.git("commit", "-qm", "fixture")
         return self.git("rev-parse", "HEAD")
 
-    def scan(self, base, head=None, output_format="json"):
+    def scan(self, base, head=None, output_format="json", *extra):
         command = [sys.executable, "-m", "agentproof", "--repo", str(self.repo),
                    "--base", base, "--format", output_format]
         if head is not None:
             command.extend(["--head", head])
+        command.extend(extra)
         return subprocess.run(
             command, cwd=ROOT, env=self.git_env, capture_output=True, text=True, timeout=30,
         )

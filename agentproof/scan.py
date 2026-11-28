@@ -1,11 +1,11 @@
-"""Compare two Git commits for reviewable changes to Python tests."""
+"""Compare two local Git commits for reviewable changes."""
 import argparse
 from collections import defaultdict
-from itertools import islice
 import json
 import sys
 
 from .gitio import ScanError, changes, read_blob, resolve
+from .protected import protected_finding, protected_paths
 from .testsyntax import tests_in
 
 
@@ -102,7 +102,7 @@ def compare(before, after, ambiguous, incomplete):
     return sorted(findings, key=lambda item: (item["path"], item["test"], item["rule"]))
 
 
-def scan(repo, base, head):
+def scan(repo, base, head, protect=()):
     try:
         base = resolve(repo, base)
     except ScanError as exc:
@@ -114,16 +114,23 @@ def scan(repo, base, head):
     report = {"schema_version": 1, "base": base, "head": head,
               "findings": [], "incomplete": [], "compared_files": 0, "skipped_nonregular": 0}
     before, after, ambiguous = {}, {}, set()
-    matching = (change for change in changes(repo, base, head) if test_path(change.path))
-    paths = list(islice(matching, MAX_FILES + 1))
-    if len(paths) > MAX_FILES:
-        raise ScanError(f"more than {MAX_FILES} changed test paths")
+    protected = protected_paths(repo, base, protect)
+    paths = []
+    for change in changes(repo, base, head):
+        item = protected_finding(change, protected)
+        if item is not None:
+            report["findings"].append(item)
+        if test_path(change.path):
+            paths.append(change)
+            if len(paths) > MAX_FILES:
+                raise ScanError(f"more than {MAX_FILES} changed test paths")
     for change in paths:
         if not change.is_regular:
             report["skipped_nonregular"] += 1
             continue
         collect(repo, change, report, before, after, ambiguous)
-    report["findings"] = compare(before, after, ambiguous, report["incomplete"])
+    report["findings"].extend(compare(before, after, ambiguous, report["incomplete"]))
+    report["findings"].sort(key=lambda item: (item["path"], item.get("test", ""), item["rule"]))
     return report
 
 
@@ -133,6 +140,11 @@ def show(report):
           f"{len(report['findings'])} advisory finding(s), "
           f"{report['skipped_nonregular']} nonregular path(s) skipped")
     for item in report["findings"]:
+        if item["rule"] == "AP-P001":
+            print(f"AP-P001 {ascii(item['path'])}: {item['change_type']} "
+                  f"base {item['old_mode']} {item['old_oid']} -> "
+                  f"head {item['new_mode']} {item['new_oid']}")
+            continue
         if item["rule"] == "AP-T002":
             side = "base"
             message = "baseline test definition has no matching candidate"
@@ -157,9 +169,11 @@ def main(argv=None):
     parser.add_argument("--base", required=True, help="trusted base commit")
     parser.add_argument("--head", default="HEAD", help="candidate commit (default: HEAD)")
     parser.add_argument("--format", choices=("text", "json"), default="text")
+    parser.add_argument("--protect", action="append", default=[], metavar="PATH",
+                        help="also protect this literal repository path or subtree (repeatable)")
     args = parser.parse_args(argv)
     try:
-        report = scan(args.repo, args.base, args.head)
+        report = scan(args.repo, args.base, args.head, args.protect)
     except ScanError as exc:
         if args.format == "json":
             print(json.dumps({"schema_version": 1, "error": str(exc)}))

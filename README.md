@@ -1,6 +1,6 @@
 # AgentProof
 
-从两个本地 Git 提交中找出值得复核的 Python 测试变更，给出提交、文件、测试名和行号。提示描述可观察到的代码变化，测试覆盖或行为是否改变由审阅者判断。
+从两个本地 Git 提交中找出值得复核的变更，给出对应提交、路径和证据。提示描述可观察到的代码变化，测试覆盖或行为是否改变由审阅者判断。
 
 ## 运行
 
@@ -25,6 +25,20 @@ python -m unittest discover -s tests -v
 python -m agentproof --repo "../project" --base main --head feature
 python -m agentproof --repo "../project" --base main --head feature --format json
 ```
+
+## 指定保护路径
+
+在可信基线的仓库根目录提交 `.agentproof.json`，或由调用者重复传入 `--protect PATH`。两者取并集。候选提交中修改或删除策略不会改变这次比较的保护范围。
+
+```json
+{"protected_paths": [".github/workflows", "policy/release.txt"]}
+```
+
+```sh
+python -m agentproof --repo "../project" --base main --head feature --protect docs/review
+```
+
+路径以仓库根为基准，区分大小写，使用 `/`。目录按完整路径段匹配，绝对路径、`..`、`*` 和 `?` 会报错。AP-P001 报告新增、删除、内容或 Git 模式变化，给出两端完整对象 ID 和模式。缺失端的 ID 和模式全为零。跨路径搬移分别报告受保护侧的删除或新增。
 
 ## 读懂结果
 
