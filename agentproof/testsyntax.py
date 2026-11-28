@@ -32,14 +32,22 @@ def bare_assertions(function):
 
 def skip_marker(decorator):
     target = decorator.func if isinstance(decorator, ast.Call) else decorator
-    if not isinstance(target, ast.Attribute) or target.attr != "skip":
+    if not isinstance(target, ast.Attribute):
         return None
     owner = target.value
-    if isinstance(owner, ast.Name) and owner.id == "unittest":
+    if target.attr == "skip" and isinstance(owner, ast.Name) and owner.id == "unittest":
         return "unittest.skip", decorator.lineno
     if (isinstance(owner, ast.Attribute) and owner.attr == "mark"
             and isinstance(owner.value, ast.Name) and owner.value.id == "pytest"):
-        return "pytest.mark.skip", decorator.lineno
+        if target.attr == "skip":
+            return "pytest.mark.skip", decorator.lineno
+        if (target.attr == "skipif" and isinstance(decorator, ast.Call)
+                and len(decorator.args) == 1 and isinstance(decorator.args[0], ast.Constant)
+                and decorator.args[0].value is True
+                and len(decorator.keywords) == 1 and decorator.keywords[0].arg == "reason"
+                and isinstance(decorator.keywords[0].value, ast.Constant)
+                and isinstance(decorator.keywords[0].value.value, str)):
+            return "pytest.mark.skipif", decorator.lineno
     return None
 
 
