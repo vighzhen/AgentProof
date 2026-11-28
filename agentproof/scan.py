@@ -8,7 +8,7 @@ import warnings
 
 from .assertion_pairs import compare_assertions
 from .catches import compare_catches
-from .coverage import compare_coverage
+from .coverage import compare_coverage, tomllib
 from .gitio import ScanError, changes, read_blob, read_root_file, resolve
 from .protected import protected_finding, protected_paths
 from .testsyntax import tests_in
@@ -22,9 +22,8 @@ def test_path(path):
     return name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
 
 
-def collect_coverage(repo, base, head, report):
+def collect_coverage(repo, base, head, report, path):
     # A recursive Git diff represents a file-to-directory change as delete plus children.
-    path = ".coveragerc"
     values = []
     for side, commit in (("base", base), ("head", head)):
         try:
@@ -150,7 +149,9 @@ def compare(before, after, ambiguous, incomplete):
     return findings
 
 
-def scan(repo, base, head, protect=()):
+def scan(repo, base, head, protect=(), *, coverage_pyproject=False):
+    if coverage_pyproject and tomllib is None:
+        raise ScanError("--coverage-pyproject requires Python 3.11 or newer")
     try:
         base = resolve(repo, base)
     except ScanError as exc:
@@ -165,19 +166,23 @@ def scan(repo, base, head, protect=()):
     before, after, ambiguous = {}, {}, set()
     protected = protected_paths(repo, base, protect)
     paths = []
-    coverage_changed = False
+    coverage_paths = {".coveragerc"}
+    if coverage_pyproject:
+        coverage_paths.add("pyproject.toml")
+    coverage_changed = set()
     for change in changes(repo, base, head):
         item = protected_finding(change, protected)
         if item is not None:
             report["findings"].append(item)
-        if change.path == ".coveragerc" or change.path.startswith(".coveragerc/"):
-            coverage_changed = True
+        root_path = change.path.split("/", 1)[0]
+        if root_path in coverage_paths:
+            coverage_changed.add(root_path)
         paired_python = (change.path.endswith(".py") and change.old_mode != "000000"
                          and change.new_mode != "000000" and change.old_oid != change.new_oid)
         if len(paths) <= MAX_FILES and (test_path(change.path) or paired_python):
             paths.append(change)
-    if coverage_changed:
-        collect_coverage(repo, base, head, report)
+    for path in sorted(coverage_changed):
+        collect_coverage(repo, base, head, report, path)
     if len(paths) > MAX_FILES:
         # Keep metadata and configuration evidence even when no Python pairs can be reviewed.
         reason = f"more than {MAX_FILES} changed Python paths in scope"
@@ -218,10 +223,11 @@ def show(report):
                   f"new silent handler ({item['catch']}, {item['fallback']})")
             continue
         if item["rule"] == "AP-P002":
-            candidate = ("removed at head" if item["after"] is None
-                         else f"head line {item['head_line']} = {item['after']}")
+            bl = "base" if item["base_line"] is None else f"base line {item['base_line']}"
+            hl = "head" if item["head_line"] is None else f"head line {item['head_line']}"
+            candidate = "removed at head" if item["after"] is None else f"{hl} = {item['after']}"
             print(f"AP-P002 {ascii(item['path'])} {item['key']} {item['change_type']}: "
-                  f"base line {item['base_line']} = {item['before']} -> {candidate}")
+                  f"{bl} = {item['before']} -> {candidate}")
             continue
         if item["rule"] == "AP-T002":
             side = "base"
@@ -249,9 +255,12 @@ def main(argv=None):
     parser.add_argument("--format", choices=("text", "json"), default="text")
     parser.add_argument("--protect", action="append", default=[], metavar="PATH",
                         help="also protect this literal repository path or subtree (repeatable)")
+    parser.add_argument("--coverage-pyproject", action="store_true",
+                        help="compare the committed pyproject.toml coverage floor (Python 3.11+)")
     args = parser.parse_args(argv)
     try:
-        report = scan(args.repo, args.base, args.head, args.protect)
+        report = scan(args.repo, args.base, args.head, args.protect,
+                      coverage_pyproject=args.coverage_pyproject)
     except ScanError as exc:
         if args.format == "json":
             print(json.dumps({"schema_version": 1, "error": str(exc)}))

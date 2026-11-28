@@ -45,6 +45,8 @@ python -m agentproof --repo "../project" --base main --head feature --protect do
 
 ## 覆盖率阈值
 
+Python 3.11 及以上可加 `--coverage-pyproject`，单独比较根目录 `pyproject.toml` 中 `[tool.coverage.report]` 的 `fail_under`。降低或移除会报告 AP-P002；无效 TOML、非字面数字等会报告比较不完整。JSON 用 `null` 表示没有可靠的 TOML 源码行号。它比较提交中各文件声明的数值，不判定测试运行实际使用哪个值，也不解析运行参数或环境变量。默认仍只检查 `.coveragerc`，无需安装依赖；在 Python 3.10 显式传入此选项会说明版本要求并退出 `2`。
+
 AP-P002 检查根目录 `.coveragerc` 中显式的 `[report]` / `fail_under`。例如，两次提交从 `85` 调到 `80` 会报告 `lowered` 和两端的赋值行。删除键或文件单列为 `removed`，候选值与位置为 `null`。新设阈值、持平和上调都保持安静。
 
 支持 UTF-8 INI 中 0 至 100 的十进制字面量，JSON 用字符串保留原数值精度。重复或无法解析的设置、继承的默认阈值、多行值及环境插值会给出不完整状态和退出码 `2`。该规则只描述这一文件中的配置变化，项目可能另从其他文件或命令行取值。
