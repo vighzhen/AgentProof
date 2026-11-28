@@ -59,19 +59,23 @@ def describe(function, class_skip=None):
     return Test(function.lineno, bare_assertions(function), direct_skip or class_skip, digest)
 
 
-def tests_in(source: bytes) -> dict[str, list[Test]]:
-    entries = {}
-    for node in ast.parse(source).body:
+def test_definitions(tree):
+    for node in tree.body:
         if isinstance(node, FUNCTIONS) and node.name.startswith("test_"):
-            entries.setdefault(node.name, []).append(describe(node))
+            yield node.name, node, None
         elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-            class_skip = None
-            for decorator in node.decorator_list:
-                class_skip = skip_marker(decorator)
-                if class_skip:
-                    break
             for method in node.body:
                 if isinstance(method, FUNCTIONS) and method.name.startswith("test_"):
-                    key = node.name + "." + method.name
-                    entries.setdefault(key, []).append(describe(method, class_skip))
+                    yield node.name + "." + method.name, method, node
+
+
+def tests_in(source):
+    tree = source if isinstance(source, ast.Module) else ast.parse(source)
+    entries = {}
+    class_marks = {None: None}
+    for name, function, owner in test_definitions(tree):
+        if owner not in class_marks:
+            marks = (skip_marker(decorator) for decorator in owner.decorator_list)
+            class_marks[owner] = next((mark for mark in marks if mark), None)
+        entries.setdefault(name, []).append(describe(function, class_marks[owner]))
     return entries
