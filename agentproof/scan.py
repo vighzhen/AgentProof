@@ -37,7 +37,7 @@ def collect_coverage(repo, base, head, report):
         report["incomplete"].extend(errors)
 
 
-def snapshots(repo, change, incomplete, parse):
+def python_pair(repo, change, incomplete, is_test):
     values = []
     for side, oid, mode in (("base", change.old_oid, change.old_mode),
                             ("head", change.new_oid, change.new_mode)):
@@ -45,10 +45,8 @@ def snapshots(repo, change, incomplete, parse):
             if mode == "000000":
                 values.append(None)
                 continue
-            if mode not in ("100644", "100755"):
-                raise ScanError("expected a regular file")
             source = read_blob(repo, oid)
-            values.append(parse(source))
+            values.append(parse_python(source, is_test))
         except (ScanError, SyntaxError, ValueError, RecursionError) as exc:
             reason = str(exc) if isinstance(exc, ScanError) else "could not parse a snapshot"
             entry = {"path": change.path, "side": side, "reason": reason}
@@ -81,7 +79,7 @@ def remember_tests(path, old, new, before, after, ambiguous):
 
 def collect_python(repo, change, report, before, after, ambiguous):
     is_test = test_path(change.path)
-    pair = snapshots(repo, change, report["incomplete"], lambda src: parse_python(src, is_test))
+    pair = python_pair(repo, change, report["incomplete"], is_test)
     if pair is None:
         return
     (old_tree, old_tests), (new_tree, new_tests) = (value or (None, {}) for value in pair)
@@ -176,12 +174,16 @@ def scan(repo, base, head, protect=()):
             coverage_changed = True
         paired_python = (change.path.endswith(".py") and change.old_mode != "000000"
                          and change.new_mode != "000000" and change.old_oid != change.new_oid)
-        if test_path(change.path) or paired_python:
+        if len(paths) <= MAX_FILES and (test_path(change.path) or paired_python):
             paths.append(change)
-            if len(paths) > MAX_FILES:
-                raise ScanError(f"more than {MAX_FILES} changed Python paths in scope")
     if coverage_changed:
         collect_coverage(repo, base, head, report)
+    if len(paths) > MAX_FILES:
+        # Keep metadata and configuration evidence even when no Python pairs can be reviewed.
+        reason = f"more than {MAX_FILES} changed Python paths in scope"
+        report["error"] = reason
+        report["incomplete"].append({"path": ".", "side": "comparison", "reason": reason})
+        paths.clear()
     for change in paths:
         if not change.is_regular:
             report["skipped_nonregular"] += 1
