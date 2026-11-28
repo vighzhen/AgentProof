@@ -130,7 +130,7 @@ def compare(before, after, ambiguous, incomplete):
                                     before=old.asserts, after=new.asserts))
         skip_added(findings, key, new, key, old)
 
-    # Any unreadable changed test path could be the other half of a move.
+    # A skipped or unreadable changed test path could be the other half of a move.
     if not incomplete:
         old_groups, new_groups = group_by_implementation(before), group_by_implementation(after)
         for digest in (old_groups.keys() | new_groups.keys()) - ambiguous:
@@ -189,12 +189,16 @@ def scan(repo, base, head, protect=(), *, coverage_pyproject=False):
         report["error"] = reason
         report["incomplete"].append({"path": ".", "side": "comparison", "reason": reason})
         paths.clear()
+    skipped_test_path = False
     for change in paths:
         if not change.is_regular:
             report["skipped_nonregular"] += 1
+            skipped_test_path |= test_path(change.path)
             continue
         collect_python(repo, change, report, before, after, ambiguous)
-    test_incomplete = any(test_path(error["path"]) for error in report["incomplete"])
+    test_incomplete = skipped_test_path or any(
+        test_path(error["path"]) for error in report["incomplete"]
+    )
     report["findings"].extend(compare(before, after, ambiguous, test_incomplete))
     report["findings"].sort(key=lambda item: (item["path"], item.get("test", item.get("scope", "")),
                                               item["rule"], item.get("head_line") or 0))
