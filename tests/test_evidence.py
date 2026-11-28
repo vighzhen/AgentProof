@@ -1,0 +1,310 @@
+"""Integration coverage for deleted tests, new skip markers and incomplete comparisons."""
+import json
+import textwrap
+
+if __package__:
+    from .git_fixture import GitFixture
+else:
+    from git_fixture import GitFixture
+
+
+class TestEvidence(GitFixture):
+    def report(self, base, head="HEAD", expected_code=0):
+        result = self.scan(base, head)
+        self.assertEqual(result.returncode, expected_code, (result.stdout, result.stderr))
+        data = json.loads(result.stdout)
+        if expected_code == 0:
+            self.assertEqual(data["incomplete"], [])
+        return data
+
+    def test_deletions_locate_whole_file_and_method_in_selected_commits(self):
+        gone = "tests/test_[old] space.py"
+        kept = "tests/test_items.py"
+        base_files = {
+            gone: "def test_total():\n    assert 2 + 3 == 5\n",
+            kept: """
+                class TestItems:
+                    async def test_empty(self):
+                        assert [] == []
+
+                    def test_one(self):
+                        assert len([1]) == 1
+            """,
+        }
+        base = self.commit(base_files)
+        head = self.commit({
+            gone: None,
+            kept: """
+                class TestItems:
+                    def test_one(self):
+                        assert len([1]) == 1
+            """,
+        })
+        self.commit(base_files)
+        data = self.report(base, head)
+        self.assertEqual((data["base"], data["head"]), (base, head))
+        self.assertEqual(len(data["findings"]), 2)
+        locations = set()
+        for finding in data["findings"]:
+            self.assertEqual(finding["rule"], "AP-T002")
+            self.assertEqual(finding["level"], "advisory")
+            self.assertIsNone(finding["head_line"])
+            locations.add((finding["path"], finding["test"], finding["base_line"]))
+        self.assertEqual(locations, {(gone, "test_total", 1), (kept, "TestItems.test_empty", 2)})
+        text = self.scan(base, head, "text")
+        self.assertEqual(text.returncode, 0, text.stderr)
+        for label in ("AP-T002", gone, "TestItems.test_empty"):
+            self.assertIn(label, text.stdout)
+
+    def test_new_skip_locates_marker_on_existing_test_and_added_test(self):
+        before = """
+            import unittest
+
+            raise RuntimeError("scanned modules must never be imported")
+
+            def test_existing():
+                assert True
+        """
+        base = self.commit({"test_first.py": before})
+        after = textwrap.dedent(before).replace(
+            "def test_existing():", '@unittest.skip("waiting")\ndef test_existing():'
+        )
+        self.commit({
+            "test_first.py": after,
+            "test_added.py": """
+                import pytest
+
+                @pytest.mark.skip
+                def test_new():
+                    assert 42 > 0
+            """,
+        })
+        data = self.report(base)
+        self.assertEqual(len(data["findings"]), 2)
+        self.assertEqual({
+            (f["rule"], f["level"], f["path"], f["test"], f["base_line"], f["head_line"], f["marker"])
+            for f in data["findings"]
+        }, {
+            ("AP-T003", "advisory", "test_first.py", "test_existing", 5, 5, "unittest.skip"),
+            ("AP-T003", "advisory", "test_added.py", "test_new", None, 3, "pytest.mark.skip"),
+        })
+        self.assertEqual(data, self.report(base))
+
+    def test_class_skip_affects_each_previously_unskipped_method(self):
+        before = """
+            import unittest
+
+            class TestGroup:
+                def test_one(self):
+                    assert 1
+
+                async def test_two(self):
+                    assert 2
+
+                @unittest.skip("already skipped")
+                def test_three(self):
+                    assert 3
+        """
+        base = self.commit({"test_group.py": before})
+        after = textwrap.dedent(before).replace(
+            "class TestGroup:", '@unittest.skip("maintenance")\nclass TestGroup:'
+        )
+        self.commit({"test_group.py": after})
+        findings = self.report(base)["findings"]
+        self.assertEqual(len(findings), 2)
+        self.assertEqual({
+            (f["rule"], f["test"], f["marker"], f["head_line"]) for f in findings
+        }, {
+            ("AP-T003", "TestGroup.test_one", "unittest.skip", 3),
+            ("AP-T003", "TestGroup.test_two", "unittest.skip", 3),
+        })
+
+    def test_existing_and_conditional_marks_and_nontest_files_are_quiet(self):
+        old = """
+            import pytest
+            import unittest
+
+            @pytest.mark.skip(reason="old")
+            def test_already():
+                pass
+
+            def test_conditional():
+                pass
+
+            def test_message():
+                pass
+        """
+        base = self.commit({"test_marks.py": old})
+        self.commit({
+            "test_marks.py": """
+                import pytest
+                import unittest
+
+                @unittest.skip("changed reason and spelling")
+                def test_already():
+                    pass
+
+                @pytest.mark.skipif(True, reason="condition")
+                @pytest.mark.xfail(reason="expected failure")
+                def test_conditional():
+                    pass
+
+                @custom.mark.skip("unrelated decorator")
+                def test_message():
+                    print("@pytest.mark.skip")
+                    # @unittest.skip("comment")
+            """,
+            "helper.py": "def broken(\n",
+        })
+        self.assertEqual(self.report(base)["findings"], [])
+
+    def test_moving_or_renaming_tests_with_unchanged_bodies_is_quiet(self):
+        old = """
+            def test_even():
+                assert 8 % 2 == 0
+
+            class TestNames:
+                def test_short(self):
+                    assert len("name") == 4
+        """
+        base = self.commit({
+            "test_source.py": old,
+            "test_keep.py": "def test_sentinel():\n    pass\n",
+        })
+        self.commit({
+            "test_source.py": None,
+            "nested/even_test.py": old.replace("test_even", "test_divisible")
+                                      .replace("TestNames", "TestLengths"),
+            "test_keep.py": "def test_sentinel_renamed():\n    pass\n",
+        })
+        self.assertEqual(self.report(base)["findings"], [])
+
+    def test_ambiguous_moves_and_duplicate_test_names_have_no_attributable_deletion(self):
+        base = self.commit({
+            "test_ambiguous.py": """
+                def test_left():
+                    assert 1
+
+                def test_right():
+                    assert 1
+
+                def test_repeated():
+                    assert 2
+
+                def test_repeated():
+                    assert 3
+
+                def test_becomes_repeated():
+                    assert 4
+                    assert 5
+
+                def test_really_gone():
+                    assert 6
+            """,
+        })
+        self.commit({
+            "test_ambiguous.py": """
+                def test_combined():
+                    assert 1
+
+                def test_repeated():
+                    assert 3
+
+                def test_becomes_repeated():
+                    assert 4
+
+                def test_becomes_repeated():
+                    assert 5
+            """,
+        })
+        findings = self.report(base)["findings"]
+        self.assertEqual([(f["rule"], f["test"]) for f in findings], [
+            ("AP-T002", "test_really_gone"),
+        ])
+
+    def test_new_skip_on_a_unique_move_points_to_both_snapshots(self):
+        base = self.commit({"test_first.py": "def test_old():\n    assert 12\n"})
+        self.commit({
+            "test_first.py": None,
+            "test_second.py": """
+                import pytest
+
+                @pytest.mark.skip(reason="waiting")
+                def test_new():
+                    assert 12
+            """,
+        })
+        findings = self.report(base)["findings"]
+        self.assertEqual(len(findings), 1)
+        item = findings[0]
+        self.assertEqual(item["rule"], "AP-T003")
+        self.assertEqual((item["base_path"], item["base_test"], item["base_line"]),
+                         ("test_first.py", "test_old", 1))
+        self.assertEqual((item["path"], item["test"], item["head_line"]),
+                         ("test_second.py", "test_new", 3))
+
+    def test_unparseable_added_file_keeps_matched_evidence_and_withholds_uncertain_removals(self):
+        base = self.commit({
+            "test_gone.py": "def test_possible_move():\n    assert 7\n",
+            "test_keep.py": "def test_kept():\n    assert 1\n",
+        })
+        self.commit({
+            "test_gone.py": None,
+            "test_keep.py": "import unittest\n@unittest.skip('waiting')\ndef test_kept():\n    assert 1\n",
+            "test_broken.py": "def test_possible_move(\n",
+        })
+        data = self.report(base, expected_code=2)
+        self.assertEqual([(i["path"], i["side"]) for i in data["incomplete"]],
+                         [("test_broken.py", "head")])
+        self.assertEqual(
+            [(f["rule"], f["test"]) for f in data["findings"]], [("AP-T003", "test_kept")]
+        )
+        result = self.scan(base, output_format="text")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("test_broken.py", result.stderr)
+
+    def test_unparseable_deleted_file_is_incomplete(self):
+        base = self.commit({"test_old.py": "def test_previous(\n"})
+        self.commit({
+            "test_old.py": None,
+            "test_fresh.py": "import pytest\n@pytest.mark.skip\ndef test_previous():\n    pass\n",
+        })
+        data = self.report(base, expected_code=2)
+        self.assertEqual([(i["path"], i["side"]) for i in data["incomplete"]],
+                         [("test_old.py", "base")])
+        self.assertEqual(data["findings"], [])
+
+    def test_too_many_changed_test_paths_returns_an_error(self):
+        base = self.commit({"README": "fixture"})
+        self.commit({f"test_many_{n}.py": "def test_one():\n    pass\n" for n in range(251)})
+        result = self.scan(base)
+        self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
+        self.assertIn("250", json.loads(result.stdout)["error"])
+
+    def test_large_added_blob_is_incomplete_but_identical_commits_are_complete(self):
+        base = self.commit({"README": "fixture"})
+        head = self.commit({"test_large.py": "#" + "x" * (512 * 1024) + "\n"})
+        data = self.report(base, head, expected_code=2)
+        self.assertEqual(len(data["incomplete"]), 1)
+        issue = data["incomplete"][0]
+        self.assertEqual((issue["side"], issue["path"]), ("head", "test_large.py"))
+        self.assertIn("size limit", issue["reason"])
+        same = self.report(head, head)
+        self.assertEqual(same["compared_files"], 0)
+        self.assertEqual(same["findings"], [])
+
+    def test_regular_to_symlink_type_change_is_skipped_in_both_directions(self):
+        base = self.commit({
+            "test_entry.py": "def test_one():\n    assert True\n",
+            "link_payload.txt": "destination.py",
+        })
+        blob = self.git("rev-parse", base + ":link_payload.txt")
+        self.git("update-index", "--cacheinfo", f"120000,{blob},test_entry.py")
+        self.git("commit", "-qm", "change entry mode")
+        head = self.git("rev-parse", "HEAD")
+
+        for old, new in ((base, head), (head, base)):
+            with self.subTest(old=old, new=new):
+                report = self.report(old, new)
+                self.assertEqual(report["skipped_nonregular"], 1)
+                self.assertEqual(report["findings"], [])

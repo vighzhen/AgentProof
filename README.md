@@ -1,19 +1,45 @@
 # AgentProof
 
-离线比较两个 Git 提交，提示 Python 测试中的裸断言（bare assert）数量是否减少。这个 alpha 版本只提供可复核的提示，不鉴定代码作者，也不拦截提交。
+从两个本地 Git 提交中找出值得复核的 Python 测试变更，给出提交、文件、测试名和行号。提示描述可观察到的代码变化，测试覆盖或行为是否改变由审阅者判断。
 
-## 使用
+## 运行
 
-需要 Git 和 Python 3.10+，无需 API Key 或第三方依赖。在本仓库目录执行：
+需要 Python 3.10+ 和 Git，无需安装 Python 包。在**可信的 AgentProof 副本根目录**运行以下命令。Windows 使用 Python 启动器时可将 `python` 换成 `py -3`，Linux 可换成 `python3`。
 
-    python -m agentproof --repo path/to/your-repo --base BASE_COMMIT --head HEAD
-    python -m agentproof --repo path/to/your-repo --base BASE_COMMIT --format json
-    python -m unittest discover -s tests -v
+```sh
+python examples/demo.py
+python -m unittest discover -s tests -v
+```
 
-用你信任的提交作为基线。如果在 CI 中检查其它分支，确保两个提交的对象都已经在本地。工具不执行被审查代码，不切换分支，不上传源码。扫描完整返回 0（即使有提示）；扫描不完整或参数错误返回 2。
+演示在新的临时目录创建合成 Git 仓库，调用真实 CLI 并核对结果，结束后自动清理。下表列出演示核对的三次比较。
 
-## 当前范围
+| 变更 | 预期证据 | CLI 退出码 |
+| --- | --- | --- |
+| 仅增加注释 | 0 条提示 | 0 |
+| 缩减断言、删除一个测试、给另一个测试加跳过装饰器 | AP-T001、AP-T002、AP-T003 各一条 | 0 |
+| 候选测试文件有语法错误 | `incomplete` 指向候选文件和出错行 | 2 |
 
-只检查两个提交间原路径修改的 Python 测试文件，且只比较同名、无歧义的测试函数及 Test 类方法。报告包含提交 ID、文件、函数起始行和前后计数。不比较已删除或改名的测试、unittest 断言、逻辑等价性、未提交更改及非普通文件；重构可能产生提示。JSON 格式目前仍可能变化。
+检查自己的仓库时，把 `../project` 换成本地路径，`main` 换成可信基线，`feature` 换成候选提交。两个提交及其对象都应已在本地。省略 `--head` 时使用目标仓库的 `HEAD`。
 
-这是 vighzhen 的 AgentProof；不要用 PyPI 上的同名包安装本项目。
+```sh
+python -m agentproof --repo "../project" --base main --head feature
+python -m agentproof --repo "../project" --base main --head feature --format json
+```
+
+## 读懂结果
+
+| 规则 | 触发条件 | 到哪里复核 |
+| --- | --- | --- |
+| AP-T001 | 同路径、同限定名测试自身作用域内的裸 `assert` 数量下降 | 候选定义行。JSON 同时给出基线行和前后数量 |
+| AP-T002 | 已变更的测试路径中找不到与某个基线定义匹配的候选，含整文件删除 | 基线定义行。`head_line` 为 `null` |
+| AP-T003 | 已匹配测试从无显式跳过变为有，或新增测试带有显式跳过 | 候选装饰器行。若是全新测试，`base_line` 为 `null` |
+
+扫描名称符合 `test_*.py` 或 `*_test.py` 的已变更普通文件。识别顶层 `test_*` 函数以及顶层 `Test*` 类中的 `test_*` 方法，包括异步定义。跳过规则按语法识别 `@pytest.mark.skip` 和 `@unittest.skip`，也识别其调用形式和类装饰器。已跳过的测试只改原因不会重复提示。别名、条件跳过、运行时调用和 `self.assertEqual` 等方法在当前范围之外。
+
+先按路径和限定名配对，再用函数语法树配对余下的定义。单纯搬移、改名、改变空白或注释可保留配对。重名定义和有多个可能搬移对象的相同实现会保守略过。同时改名和改签名、改函数体可能仍出现 AP-T002，需要结合 diff 复核。
+
+**退出码** `0` 表示扫描完整，可以有提示。`2` 表示输入有误或扫描不完整。JSON 的 `base` / `head` 是完整提交 ID，`findings` 列出提示，`incomplete` 给出无法读取或解析的快照。提交无法解析等整体错误使用 `error`。参数写法错误时，用法说明会写到标准错误。若部分路径失败，仍展示已匹配测试的证据，并暂停推断未配对测试的删除或新增跳过。解析使用当前 Python 的语法版本。
+
+工具只读取提交中的 Git 对象，用 Python AST 分析源码，不导入候选模块、不运行测试、不切换工作树，也不联网获取或上传源码。每次最多比较 250 个变更测试路径，每个快照上限 512 KiB，超限返回 `2`。涉及符号链接、子模块等非普通文件的路径记入 `skipped_nonregular`。未提交的改动不参与比较。
+
+本项目为 vighzhen 的 AgentProof。请使用本仓库的源码，无需从 PyPI 安装同名软件。
