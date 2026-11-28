@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 import re
 
 
-OPTION = re.compile(r"fail_under\s*[:=]", re.IGNORECASE | re.ASCII)
+OPTION = re.compile(r"([^:=]+)[:=]")
 SECTION = re.compile(r"\[([^\[\]]+)\]\s*(?:[#;].*)?")
 NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
@@ -33,7 +33,9 @@ def option_lines(text, parser):
         if not stripped or stripped.startswith(("#", ";")):
             continue
         indent = len(raw) - len(raw.lstrip())
-        is_target = section in ("report", "DEFAULT") and OPTION.match(stripped)
+        option = OPTION.match(stripped)
+        is_target = (section in ("report", "DEFAULT") and option is not None
+                     and parser.optionxform(option[1].rstrip()) == "fail_under")
         if option_indent is not None and indent > option_indent:
             if is_target:
                 raise InvalidConfig("threshold assignment inside a continuation", number)
@@ -51,6 +53,9 @@ def option_lines(text, parser):
             option_indent = indent
             if is_target:
                 locations[section] = number
+    for target_section in ("report", "DEFAULT"):
+        if parser.has_option(target_section, "fail_under") != (target_section in locations):
+            raise InvalidConfig("could not locate parsed threshold", locations.get(target_section))
     return locations
 
 
@@ -60,7 +65,9 @@ def threshold(source):
     try:
         text = source.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     except UnicodeDecodeError as exc:
-        raise InvalidConfig("expected UTF-8 INI", source[:exc.start].count(b"\n") + 1) from exc
+        prefix = exc.object[:exc.start].replace(b"\r\n", b"\n")
+        line = 1 + prefix.count(b"\n") + prefix.count(b"\r")
+        raise InvalidConfig("expected UTF-8 INI", line) from exc
     if "\0" in text:
         raise InvalidConfig("invalid NUL in INI", text.count("\n", 0, text.index("\0")) + 1)
 

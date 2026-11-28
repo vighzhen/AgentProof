@@ -40,6 +40,16 @@ class TestCoverage(GitFixture):
             "base_line": 5, "head_line": 7,
         }])
 
+    def test_unicode_whitespace_before_option_delimiters_preserves_threshold(self):
+        base = self.commit({".coveragerc": "[report]\nfail_under = 90\n"})
+        raised = self.commit({".coveragerc": "[report]\nFAIL_UNDER\u00a0= 95\n"})
+        lowered = self.commit({".coveragerc": "[report]\n# moved\nfail_under\u2003: 80\n"})
+        self.assertEqual(self.report(base, raised)["findings"], [])
+        findings = self.report(raised, lowered)["findings"]
+        self.assertEqual([(f["change_type"], f["before"], f["after"],
+                           f["base_line"], f["head_line"]) for f in findings],
+                         [("lowered", "95", "80", 2, 3)])
+
     def test_key_or_entire_file_removed_is_located_in_baseline(self):
         base = self.commit({".coveragerc": "[report]\nfail_under = 0\n"})
         no_key = self.commit({".coveragerc": "[other]\nfail_under = 85\n"})
@@ -102,12 +112,17 @@ class TestCoverage(GitFixture):
 
     def test_invalid_utf8_identifies_the_side_and_line(self):
         base = self.commit({".coveragerc": "[report]\nfail_under = 80\n"})
-        (self.repo / ".coveragerc").write_bytes(b"[report]\nfail_under = \xff\n")
-        self.git("add", "--", ".coveragerc")
-        self.git("commit", "-qm", "invalid configuration encoding")
-        report = self.report(base, code=2)
-        self.assertEqual(report["findings"], [])
-        self.assertEqual([(i["side"], i["line"]) for i in report["incomplete"]], [("head", 2)])
+        for ending in (b"\n", b"\r\n", b"\r"):
+            with self.subTest(ending=ending):
+                # Include a UTF-8 BOM; the decoder reports offsets after it.
+                source = b"\xef\xbb\xbf" + ending.join((b"[report]", b"#", b"\xff", b""))
+                (self.repo / ".coveragerc").write_bytes(source)
+                self.git("add", "--", ".coveragerc")
+                self.git("commit", "-qm", "invalid configuration encoding")
+                report = self.report(base, code=2)
+                self.assertEqual(report["findings"], [])
+                self.assertEqual([(i["side"], i["line"]) for i in report["incomplete"]],
+                                 [("head", 3)])
 
     def test_nonregular_config_is_incomplete_in_both_directions(self):
         base = self.commit({".coveragerc": "[report]\nfail_under = 90\n",
