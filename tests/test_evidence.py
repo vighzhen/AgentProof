@@ -119,6 +119,30 @@ class TestEvidence(GitFixture):
             ("AP-T003", "TestGroup.test_two", "unittest.skip", 3),
         })
 
+    def test_literal_true_skipif_reports_the_new_marker_only(self):
+        before = """
+            import pytest
+
+            raise RuntimeError("candidate must not be imported")
+
+            def test_example():
+                assert True
+        """
+        base = self.commit({"test_example.py": before})
+        after = textwrap.dedent(before).replace(
+            "def test_example():", '@pytest.mark.skipif(True, reason="paused")\ndef test_example():'
+        )
+        head = self.commit({"test_example.py": after})
+        findings = self.report(base, head)["findings"]
+        self.assertEqual(len(findings), 1)
+        finding = findings[0]
+        self.assertEqual(
+            (finding["rule"], finding["level"], finding["test"], finding["head_line"], finding["marker"]),
+            ("AP-T003", "advisory", "test_example", 5, "pytest.mark.skipif"),
+        )
+        self.commit({"test_example.py": after.replace("paused", "new reason")})
+        self.assertEqual(self.report(head)["findings"], [])
+
     def test_existing_and_conditional_marks_and_nontest_files_are_quiet(self):
         old = """
             import pytest
@@ -140,11 +164,16 @@ class TestEvidence(GitFixture):
                 import pytest
                 import unittest
 
-                @unittest.skip("changed reason and spelling")
+                @pytest.mark.skipif(True, reason="changed reason and spelling")
                 def test_already():
                     pass
 
-                @pytest.mark.skipif(True, reason="condition")
+                @pytest.mark.skipif(False, reason="disabled condition")
+                @pytest.mark.skipif(platform_only, reason="platform")
+                @pytest.mark.skipif(1, reason="integer is not a boolean literal")
+                @pytest.mark.skipif(True)
+                @pytest.mark.skipif(True, reason=None)
+                @pytest.mark.skipif(True, condition=False, reason="explicit override")
                 @pytest.mark.xfail(reason="expected failure")
                 def test_conditional():
                     pass
