@@ -126,6 +126,34 @@ class TestAssertionPairs(GitFixture):
                      "test_names.py": after.replace("test_first", "test_second")})
         self.assertEqual(self.pairs(base), [])
 
+    def test_only_leading_docstrings_allow_narrow_assertion_pairing(self):
+        before = """
+            def test_documented(flag):
+                "A leading docstring."
+                assert flag is True
+
+            def test_trailing(flag):
+                assert flag is True
+                "not a docstring"
+
+            def test_two_expressions(flag):
+                "leading docstring"
+                "not a docstring"
+                assert flag is True
+
+            class TestDocumented:
+                async def test_ready(self, flag):
+                    "async docstring"
+                    assert flag is True
+        """
+        base = self.commit({"test_documented.py": before})
+        head = before.replace("is True", "is not None").replace("async docstring", "updated docstring")
+        self.commit({"test_documented.py": head})
+        self.assertEqual(
+            [(row["test"], row["base_line"], row["head_line"]) for row in self.pairs(base)],
+            [("TestDocumented.test_ready", 17, 17), ("test_documented", 3, 3)],
+        )
+
     def test_boolean_identity_to_non_none_locates_both_assertions(self):
         base = self.commit({"test_flags.py": """
             def test_enabled(flag):

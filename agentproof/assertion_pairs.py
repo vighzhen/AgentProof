@@ -26,9 +26,14 @@ def header(node):
 def identity_check(function, owner):
     if function.decorator_list or (owner is not None and owner.decorator_list):
         return None
-    if len(function.body) != 1 or function.args.vararg or function.args.kwarg:
+    if function.args.vararg or function.args.kwarg:
         return None
-    assertion = function.body[0]
+    body = function.body
+    if len(body) == 2 and ast.get_docstring(function, clean=False) is not None:
+        body = body[1:]
+    if len(body) != 1:
+        return None
+    assertion = body[0]
     if not isinstance(assertion, ast.Assert) or assertion.msg is not None:
         return None
     expression = assertion.test
