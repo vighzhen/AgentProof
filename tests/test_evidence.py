@@ -309,6 +309,66 @@ class TestEvidence(GitFixture):
             ("AP-T002", "test_really_gone"),
         ])
 
+    def test_duplicate_class_bindings_do_not_attribute_methods_across_snapshots(self):
+        base = self.commit({
+            "test_group.py": """
+                class TestGroup:
+                    def test_changed(self):
+                        assert 1
+                        assert 2
+
+                    def test_missing(self):
+                        assert 3
+
+                def test_unrelated():
+                    assert 4
+                    assert 5
+            """,
+        })
+        head = self.commit({
+            "test_group.py": """
+                import pytest
+
+                class TestGroup:
+                    @pytest.mark.skip(reason="shadowed class")
+                    def test_changed(self):
+                        assert 1
+
+                class TestGroup:
+                    def test_other(self):
+                        assert 6
+
+                def test_unrelated():
+                    assert 4
+            """,
+        })
+        findings = self.report(base, head)["findings"]
+        self.assertEqual([(item["rule"], item["test"]) for item in findings],
+                         [("AP-T001", "test_unrelated")])
+        self.assertEqual(self.report(head, base)["findings"], [])
+
+    def test_ambiguous_class_implementation_prevents_cross_file_skip_attribution(self):
+        base = self.commit({
+            "test_old.py": "class TestBefore:\n    def test_old(self):\n        assert 7\n",
+            "test_group.py": "class TestGroup:\n    def test_unique(self):\n        assert 8\n",
+        })
+        head = self.commit({
+            "test_old.py": None,
+            "test_group.py": """
+                import pytest
+
+                class TestGroup:
+                    @pytest.mark.skip(reason="ambiguous move")
+                    def test_maybe_moved(self):
+                        assert 7
+
+                class TestGroup:
+                    def test_unique(self):
+                        assert 8
+            """,
+        })
+        self.assertEqual(self.report(base, head)["findings"], [])
+
     def test_new_skip_on_a_unique_move_points_to_both_snapshots(self):
         base = self.commit({"test_first.py": "def test_old():\n    assert 12\n"})
         self.commit({
