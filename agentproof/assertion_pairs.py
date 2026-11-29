@@ -35,6 +35,8 @@ def identity_check(function, owner):
     if not isinstance(expression, ast.Compare) or len(expression.ops) != 1:
         return None
     left, right = expression.left, expression.comparators[0]
+    if isinstance(left, ast.Constant) and isinstance(right, ast.Name):
+        left, right = right, left
     if not isinstance(left, ast.Name) or not isinstance(right, ast.Constant):
         return None
     args = function.args
