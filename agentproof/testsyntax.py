@@ -1,5 +1,6 @@
 """Collect syntactic evidence from Python test definitions without importing them."""
 import ast
+from collections import Counter
 from copy import copy
 from dataclasses import dataclass
 from hashlib import sha256
@@ -94,4 +95,5 @@ def tests_in(source):
             marks = (skip_marker(decorator) for decorator in owner.decorator_list)
             class_marks[owner] = next((mark for mark in marks if mark), None)
         entries.setdefault(name, []).append(describe(function, class_marks[owner]))
-    return entries
+    class_counts = Counter(node.name for node in tree.body if isinstance(node, ast.ClassDef))
+    return entries, {name for name, count in class_counts.items() if count > 1}

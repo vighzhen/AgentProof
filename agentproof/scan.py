@@ -60,13 +60,18 @@ def parse_python(source, include_tests):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         tree = ast.parse(source)
-    return tree, tests_in(tree) if include_tests else {}
+    return tree, tests_in(tree) if include_tests else None
 
 
-def remember_tests(path, old, new, before, after, ambiguous):
+def remember_tests(path, old_index, new_index, before, after, ambiguous):
+    old, old_classes = old_index or ({}, set())
+    new, new_classes = new_index or ({}, set())
+    ambiguous_classes = old_classes | new_classes
     for name in old.keys() | new.keys():
         old_defs, new_defs = old.get(name, []), new.get(name, [])
-        if len(old_defs) > 1 or len(new_defs) > 1:
+        # Two class bindings can make even disjoint method names ambiguous.
+        owner, separator, _ = name.partition(".")
+        if (separator and owner in ambiguous_classes) or len(old_defs) > 1 or len(new_defs) > 1:
             ambiguous.update(test.fingerprint for test in old_defs + new_defs)
             continue
         key = (path, name)
@@ -81,7 +86,7 @@ def collect_python(repo, change, report, before, after, ambiguous):
     pair = python_pair(repo, change, report["incomplete"], is_test)
     if pair is None:
         return
-    (old_tree, old_tests), (new_tree, new_tests) = (value or (None, {}) for value in pair)
+    (old_tree, old_tests), (new_tree, new_tests) = (value or (None, None) for value in pair)
     if is_test:
         report["compared_files"] += 1
         remember_tests(change.path, old_tests, new_tests, before, after, ambiguous)
