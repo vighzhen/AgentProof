@@ -45,6 +45,7 @@ def protected_paths(repo, base, extra_paths=()):
                 or not isinstance(config["protected_paths"], list)):
             raise ScanError(f"{source}: expected an object with one protected_paths array")
         paths.update(validated(config["protected_paths"], source))
+        paths.add(POLICY_FILE)
     return frozenset(paths)
 
 

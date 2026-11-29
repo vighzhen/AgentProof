@@ -38,7 +38,7 @@ class ProtectedPathsTest(GitFixture):
         self.repo = self.repo / "checks"
         rows = self.report(base, head)["findings"]
         self.assertEqual([(r["rule"], r["path"]) for r in rows],
-                         [("AP-P001", "checks/nested/data.txt")])
+                         [("AP-P001", POLICY), ("AP-P001", "checks/nested/data.txt")])
         self.assertEqual(rows[0]["change_type"], "modified")
 
     def test_candidate_only_policy_and_unprotected_neighbours_are_quiet(self):
@@ -127,3 +127,22 @@ class ProtectedPathsTest(GitFixture):
         [row] = report["findings"]
         self.assertEqual((row["rule"], row["path"]), ("AP-P001", "data/large.bin"))
         self.assertEqual(report["incomplete"], [])
+
+    def test_existing_policy_is_protected_without_protected_source_changes(self):
+        base = self.commit({POLICY: policy("data.txt"), "data.txt": "unchanged"})
+        for case, payload, kind in (
+            ("modified policy", policy(), "modified"),
+            ("malformed candidate", "{", "modified"),
+            ("deleted policy", None, "deleted"),
+        ):
+            with self.subTest(case=case):
+                head = self.commit({POLICY: payload})
+                report = self.report(base, head)
+                self.assertEqual(report["incomplete"], [])
+                self.assertEqual(len(report["findings"]), 1)
+                [row] = report["findings"]
+                self.assertEqual((row["rule"], row["path"], row["change_type"]),
+                                 ("AP-P001", POLICY, kind))
+                self.assertEqual(row["old_oid"], self.git("rev-parse", base + ":" + POLICY))
+                self.assertEqual(row["new_oid"], "0" * len(base) if payload is None
+                                 else self.git("rev-parse", head + ":" + POLICY))
