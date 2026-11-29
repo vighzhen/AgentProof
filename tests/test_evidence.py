@@ -491,9 +491,14 @@ class TestEvidence(GitFixture):
 
         for old, new in ((base, head), (head, base)):
             with self.subTest(old=old, new=new):
-                report = self.report(old, new)
+                report = self.report(old, new, expected_code=2)
                 self.assertEqual(report["skipped_nonregular"], 1)
                 self.assertEqual(report["findings"], [])
+                self.assertEqual(report["incomplete"], [{
+                    "path": "test_entry.py",
+                    "side": "head" if new == head else "base",
+                    "reason": "nonregular test path; source was not read",
+                }])
 
 
     def test_skipped_test_link_withholds_unmatched_evidence(self):
@@ -511,10 +516,19 @@ class TestEvidence(GitFixture):
         blob = self.git("rev-parse", base + ":link_payload.txt")
         self.git("update-index", "--add", "--cacheinfo", f"120000,{blob},test_link.py")
         self.git("commit", "-qm", "test link entry")
-        report = self.report(base)
+        report = self.report(base, expected_code=2)
         self.assertEqual(report["skipped_nonregular"], 1)
         self.assertEqual([(item["rule"], item["test"]) for item in report["findings"]],
                          [("AP-T001", "test_kept")])
+        self.assertEqual(report["incomplete"], [{
+            "path": "test_link.py", "side": "head",
+            "reason": "nonregular test path; source was not read",
+        }])
+        text = self.scan(base, output_format="text")
+        self.assertEqual(text.returncode, 2)
+        self.assertIn("incomplete: head 'test_link.py': nonregular test path", text.stderr)
+        self.assertIn("AP-T001", text.stdout)
+        self.assertNotIn("support.py", text.stdout + text.stderr)
 
     def test_skipped_non_test_link_does_not_hide_test_deletion(self):
         base = self.commit({

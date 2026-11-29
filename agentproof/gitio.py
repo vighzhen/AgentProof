@@ -24,10 +24,11 @@ class Change:
     new_oid: str
 
     @property
-    def is_regular(self):
+    def nonregular_sides(self):
         # A missing endpoint is valid for additions and deletions.
         modes = ("000000", "100644", "100755")
-        return self.old_mode in modes and self.new_mode in modes
+        return tuple(side for side, mode in (("base", self.old_mode), ("head", self.new_mode))
+                     if mode not in modes)
 
 
 def _git(repo, *args):
