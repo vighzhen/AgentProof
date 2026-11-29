@@ -176,6 +176,31 @@ class TestCatches(GitFixture):
         self.assertEqual({(h["scope"], h["catch"], h["fallback"]) for h in hits},
                          {("parse", "bare", "pass"), ("finish", "BaseException", "return_none")})
 
+    def test_literal_builtin_exception_tuples_report_the_broadest_catch(self):
+        before = function("regular") + function("widest")
+        after = function("regular", "(ValueError, Exception)", "pass")
+        after += function("widest", "(Exception, BaseException)", "return None")
+        hits = self.compare({"service.py": before}, {"service.py": after})
+        self.assertEqual(
+            [(h["scope"], h["catch"], h["fallback"]) for h in hits],
+            [("regular", "Exception", "pass"), ("widest", "BaseException", "return_none")],
+        )
+
+    def test_uncertain_narrow_or_preexisting_tuples_are_quiet(self):
+        before = function("alias") + function("narrow") + function("qualified")
+        before += function("already", "(ValueError, Exception)", "pass")
+        after = function("alias", "(Exception, CustomError)", "pass")
+        after += function("narrow", "(KeyError, ValueError)", "pass")
+        after += function("qualified", "(Exception, other.ValueError)", "pass")
+        after += function("already", "(KeyError, BaseException)", "return None")
+        old = {"service.py": before, "shadowed.py": function("shadowed")}
+        new = {
+            "service.py": after,
+            "shadowed.py": "ValueError = CustomError\n" +
+                function("shadowed", "(Exception, ValueError)", "pass"),
+        }
+        self.assertEqual(self.compare(old, new), [])
+
     def test_direct_wrapper_needs_one_old_statement_and_one_new_wrapper(self):
         before = "def send():\n    prepare()\n    emit()\n    finish()\n"
         wrapped = "    try:\n        emit()\n    except Exception:\n        pass\n"
