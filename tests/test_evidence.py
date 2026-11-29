@@ -337,3 +337,39 @@ class TestEvidence(GitFixture):
                 report = self.report(old, new)
                 self.assertEqual(report["skipped_nonregular"], 1)
                 self.assertEqual(report["findings"], [])
+
+
+    def test_skipped_test_link_withholds_unmatched_evidence(self):
+        base = self.commit({
+            "test_gone.py": "def test_possible_move():\n    assert 7\n",
+            "test_kept.py": "def test_kept():\n    assert 1\n    assert 2\n",
+            "support.py": "def test_possible_move():\n    assert 7\n",
+            "link_payload.txt": "support.py",
+        })
+        self.commit({
+            "test_gone.py": None,
+            "test_kept.py": "def test_kept():\n    assert 1\n",
+            "test_new.py": "import pytest\n@pytest.mark.skip\ndef test_new():\n    pass\n",
+        })
+        blob = self.git("rev-parse", base + ":link_payload.txt")
+        self.git("update-index", "--add", "--cacheinfo", f"120000,{blob},test_link.py")
+        self.git("commit", "-qm", "test link entry")
+        report = self.report(base)
+        self.assertEqual(report["skipped_nonregular"], 1)
+        self.assertEqual([(item["rule"], item["test"]) for item in report["findings"]],
+                         [("AP-T001", "test_kept")])
+
+    def test_skipped_non_test_link_does_not_hide_test_deletion(self):
+        base = self.commit({
+            "test_gone.py": "def test_removed():\n    assert 7\n",
+            "module.py": "VALUE = 1\n",
+            "link_payload.txt": "missing.py",
+        })
+        self.commit({"test_gone.py": None})
+        blob = self.git("rev-parse", base + ":link_payload.txt")
+        self.git("update-index", "--cacheinfo", f"120000,{blob},module.py")
+        self.git("commit", "-qm", "non-test link entry")
+        report = self.report(base)
+        self.assertEqual(report["skipped_nonregular"], 1)
+        self.assertEqual([(item["rule"], item["test"]) for item in report["findings"]],
+                         [("AP-T002", "test_removed")])
