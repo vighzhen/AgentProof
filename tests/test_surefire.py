@@ -94,6 +94,33 @@ class SurefireTests(unittest.TestCase):
                     self.assertIn(f"incomplete: {side}:", result.stderr)
                     self.assertNotIn("known", result.stderr)
 
+    def test_declared_skips_must_match_explicit_skipped_rows(self):
+        before = suite(case("known"))
+        after = suite(case("known", "<skipped/>"))
+        for side, report, declaration in (
+            ("base", before, "1"), ("head", after, "0"),
+            ("head", after, "-1"), ("head", after, "not-a-count"),
+        ):
+            with self.subTest(side=side, declaration=declaration):
+                modified = report.replace("<testsuite ", f'<testsuite skipped="{declaration}" ')
+                result = self.run_reports(modified if side == "base" else before,
+                                          modified if side == "head" else after)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(f"incomplete: {side}:", result.stderr)
+                self.assertNotIn("known", result.stderr)
+
+    def test_declared_skips_count_duplicate_rows_but_never_match_them(self):
+        before = suite(case("known"), case("duplicate"), case("duplicate", "<skipped/>"))
+        before = before.replace("<testsuite ", '<testsuite skipped="01" ')
+        after = suite(case("known", "<skipped/>"), case("duplicate", "<skipped/>"))
+        after = after.replace("<testsuite ", '<testsuite skipped="2" ')
+        result = self.run_reports(before, after)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["comparison"]["ambiguous"], 1)
+        self.assertEqual([item["name"] for item in report["findings"]], ["known"])
+
     def test_incomplete_reports_do_not_emit_advisories(self):
         baseline = suite(case("a"))
         for candidate, error in (
