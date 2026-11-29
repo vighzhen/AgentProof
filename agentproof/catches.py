@@ -98,6 +98,13 @@ def silent_handler(block, shadowed):
         name = "bare"
     elif isinstance(handler.type, ast.Name) and handler.type.id in NAMED_CATCHES - shadowed:
         name = handler.type.id
+    elif isinstance(handler.type, ast.Tuple):
+        names = [part.id for part in handler.type.elts if isinstance(part, ast.Name)]
+        if len(names) != len(handler.type.elts) or set(names) - (TRACKED_NAMES - shadowed):
+            return None
+        name = next((broad for broad in ("BaseException", "Exception") if broad in names), None)
+        if name is None:
+            return None
     else:
         return None
     action = fallback(handler)
