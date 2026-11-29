@@ -153,3 +153,47 @@ class TestAssertionPairs(GitFixture):
              "test": "test_enabled", "base_line": 2, "head_line": 3,
              "old_check": "is_true", "new_check": "is_not_none"},
         ])
+
+    def test_literal_on_either_side_preserves_identity_evidence(self):
+        baseline = """
+            def test_literal_left(flag):
+                assert True is flag
+
+            def test_candidate_left(flag):
+                assert flag is False
+
+            def test_equivalent(flag):
+                assert flag is True
+
+            def test_lookalike(flag):
+                assert 1 is flag
+
+            def test_reversed_attribute(flag):
+                assert False is flag.ready
+        """
+        candidate = """
+            def test_literal_left(flag):
+                assert flag is not None
+
+            def test_candidate_left(flag):
+                assert None is not flag
+
+            def test_equivalent(flag):
+                assert True is flag
+
+            def test_lookalike(flag):
+                assert None is not flag
+
+            def test_reversed_attribute(flag):
+                assert None is not flag.ready
+        """
+        base = self.commit({"test_identity.py": baseline})
+        self.commit({"test_identity.py": candidate})
+        self.assertEqual(
+            [(row["test"], row["base_line"], row["head_line"],
+              row["old_check"], row["new_check"]) for row in self.pairs(base)],
+            [
+                ("test_candidate_left", 5, 5, "is_false", "is_not_none"),
+                ("test_literal_left", 2, 2, "is_true", "is_not_none"),
+            ],
+        )
