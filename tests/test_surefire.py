@@ -48,10 +48,25 @@ class SurefireTests(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout), {
             "schema_version": 1,
             "scope": "checkout/unit-java",
+            "comparison": {"matched": 5, "only_base": 2, "only_head": 2, "ambiguous": 2},
             "findings": [{"level": "advisory", "classname": "demo.PriceTest",
                           "name": "known", "base": "reported-pass", "head": "reported-skip"}],
         })
         self.assertEqual(result.stderr, "")
+
+    def test_empty_findings_distinguish_no_overlap_from_no_change(self):
+        for candidate, expected in (
+            (suite(case("a")), {"matched": 1, "only_base": 0, "only_head": 0, "ambiguous": 0}),
+            (suite(case("b")), {"matched": 0, "only_base": 1, "only_head": 1, "ambiguous": 0}),
+            (suite(case("b"), case("b")),
+             {"matched": 0, "only_base": 1, "only_head": 0, "ambiguous": 1}),
+        ):
+            with self.subTest(expected=expected):
+                result = self.run_reports(suite(case("a")), candidate)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["findings"], [])
+                self.assertEqual(report.get("comparison"), expected)
 
     def test_incomplete_reports_do_not_emit_advisories(self):
         baseline = suite(case("a"))
