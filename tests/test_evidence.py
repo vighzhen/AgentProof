@@ -56,6 +56,30 @@ class TestEvidence(GitFixture):
         for label in ("AP-T002", gone, "TestItems.test_empty"):
             self.assertIn(label, text.stdout)
 
+    def test_unittest_skip_requires_a_direct_reason_argument(self):
+        path = "test_shapes.py"
+        decorators = {
+            "bare": "unittest.skip",
+            "empty": "unittest.skip()",
+            "expanded": "unittest.skip(*reasons)",
+            "misnamed": 'unittest.skip(message="reason")',
+            "extra": 'unittest.skip("reason", "extra")',
+            "positional": 'unittest.skip("reason")',
+            "named": 'unittest.skip(reason="reason")',
+        }
+        source = "import unittest\n" + "".join(
+            f"\n@{decorator}\ndef test_{name}():\n    assert True\n"
+            for name, decorator in decorators.items()
+        )
+        plain = "import unittest\n" + "".join(
+            f"\ndef test_{name}():\n    assert True\n" for name in decorators
+        )
+        base = self.commit({path: plain})
+        self.commit({path: source})
+        found = self.report(base)["findings"]
+        self.assertEqual([(f["test"], f["marker"]) for f in found if f["rule"] == "AP-T003"],
+                         [("test_named", "unittest.skip"), ("test_positional", "unittest.skip")])
+
     def test_new_skip_locates_marker_on_existing_test_and_added_test(self):
         before = """
             import unittest
