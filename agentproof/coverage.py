@@ -108,9 +108,16 @@ def toml_threshold(source):
     if source is None:
         return None
     try:
-        node = tomllib.loads(source.decode("utf-8"), parse_float=Decimal)
+        text = source.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        line = source.count(b"\n", 0, exc.start) + 1
+        raise InvalidConfig("expected UTF-8 TOML", line) from exc
+    if "\0" in text:
+        raise InvalidConfig("invalid NUL in TOML", text.count("\n", 0, text.index("\0")) + 1)
+    try:
+        node = tomllib.loads(text, parse_float=Decimal)
     except (ValueError, InvalidOperation, RecursionError) as exc:
-        raise InvalidConfig("invalid UTF-8 TOML or unsupported value") from exc
+        raise InvalidConfig("invalid TOML or unsupported value") from exc
     for key in ("tool", "coverage", "report", "fail_under"):
         if not isinstance(node, dict):
             raise InvalidConfig("expected a TOML table in tool.coverage.report")

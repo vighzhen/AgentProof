@@ -80,6 +80,27 @@ class TestTomlCoverage(GitFixture):
                 self.assertNotIn("COVERAGE_FLOOR", json.dumps(data))
 
     @unittest.skipIf(sys.version_info < (3, 11), "requires stdlib TOML parser")
+    def test_invalid_bytes_locate_each_snapshot_without_echoing_content(self):
+        base = self.commit({PATH: "[tool.coverage.report]\nfail_under = 80\n"})
+        for invalid in (b"\xff", b"\0"):
+            with self.subTest(invalid=invalid):
+                source = b'# fixture CLIP_MARKER\r\n# multibyte \xc3\xa9\r\n# ' + invalid + b"\r\n"
+                (self.repo / PATH).write_bytes(source)
+                self.git("add", "--", PATH)
+                self.git("commit", "-qm", "invalid TOML bytes")
+                malformed = self.git("rev-parse", "HEAD")
+                for old, new, side in ((base, malformed, "head"), (malformed, base, "base")):
+                    data = self.report(old, new, 2)
+                    self.assertEqual(data["findings"], [])
+                    self.assertEqual([(i["path"], i["side"], i.get("line"))
+                                      for i in data["incomplete"]], [(PATH, side, 3)])
+                    self.assertNotIn("CLIP_MARKER", json.dumps(data))
+                rendered = self.scan(base, malformed, "text", FLAG)
+                self.assertEqual(rendered.returncode, 2)
+                self.assertIn("'pyproject.toml':3", rendered.stderr)
+                self.assertNotIn("CLIP_MARKER", rendered.stdout + rendered.stderr)
+
+    @unittest.skipIf(sys.version_info < (3, 11), "requires stdlib TOML parser")
     def test_toml_and_ini_are_independent_configured_values(self):
         before = {PATH: "[tool.coverage.report]\nfail_under = 80\n", ".coveragerc": "[report]\nfail_under = 90\n"}
         base = self.commit(before)
