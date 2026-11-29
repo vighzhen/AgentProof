@@ -35,8 +35,16 @@ def skip_marker(decorator):
     if not isinstance(target, ast.Attribute):
         return None
     owner = target.value
-    if target.attr == "skip" and isinstance(owner, ast.Name) and owner.id == "unittest":
-        return "unittest.skip", decorator.lineno
+    if isinstance(owner, ast.Name) and owner.id == "unittest":
+        if target.attr == "skip":
+            return "unittest.skip", decorator.lineno
+        if (target.attr in ("skipIf", "skipUnless") and isinstance(decorator, ast.Call)
+                and len(decorator.args) == 2 and not decorator.keywords):
+            condition, reason = decorator.args
+            if (isinstance(condition, ast.Constant)
+                    and condition.value is (target.attr == "skipIf")
+                    and isinstance(reason, ast.Constant) and isinstance(reason.value, str)):
+                return f"unittest.{target.attr}", decorator.lineno
     if (isinstance(owner, ast.Attribute) and owner.attr == "mark"
             and isinstance(owner.value, ast.Name) and owner.value.id == "pytest"):
         if target.attr == "skip":

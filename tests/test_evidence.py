@@ -143,6 +143,64 @@ class TestEvidence(GitFixture):
         self.commit({"test_example.py": after.replace("paused", "new reason")})
         self.assertEqual(self.report(head)["findings"], [])
 
+    def test_literal_unittest_condition_reports_class_and_method_markers(self):
+        before = """
+            import unittest
+
+            raise RuntimeError("candidate must not be imported")
+
+            class TestGroup(unittest.TestCase):
+                def test_one(self):
+                    assert True
+
+                @unittest.skip("previously disabled")
+                def test_already(self):
+                    assert True
+
+            class TestSeparate(unittest.TestCase):
+                def test_two(self):
+                    assert True
+        """
+        base = self.commit({"test_group.py": before})
+        after = textwrap.dedent(before).replace(
+            "class TestGroup", '@unittest.skipIf(True, "maintenance")\nclass TestGroup'
+        ).replace(
+            "    def test_two", '    @unittest.skipUnless(False, "temporarily disabled")\n    def test_two'
+        )
+        head = self.commit({"test_group.py": after})
+        self.assertEqual({
+            (f["rule"], f["test"], f["marker"], f["head_line"])
+            for f in self.report(base, head)["findings"]
+        }, {
+            ("AP-T003", "TestGroup.test_one", "unittest.skipIf", 5),
+            ("AP-T003", "TestSeparate.test_two", "unittest.skipUnless", 15),
+        })
+        self.commit({"test_group.py": after.replace("maintenance", "updated reason")})
+        self.assertEqual(self.report(head)["findings"], [])
+
+    def test_unittest_condition_requires_direct_literal_boolean_and_reason(self):
+        base = self.commit({"test_conditions.py": "def test_example():\n    assert True\n"})
+        self.commit({
+            "test_conditions.py": """
+                import unittest
+                import unittest as unit
+
+                @unittest.skipIf(False, "not skipped")
+                @unittest.skipUnless(True, "not skipped")
+                @unittest.skipIf(1, "unsupported truthy non-boolean")
+                @unittest.skipUnless(0, "unsupported falsy non-boolean")
+                @unittest.skipIf(on_windows, "dynamic condition")
+                @unittest.skipUnless(False, reason_variable)
+                @unittest.skipIf(True)
+                @unittest.skipIf(True, "reason", "third argument")
+                @unittest.skipIf(True, "reason", **extra)
+                @unit.skipIf(True, "alias not resolved")
+                def test_example():
+                    assert True
+            """,
+        })
+        self.assertEqual(self.report(base)["findings"], [])
+
     def test_existing_and_conditional_marks_and_nontest_files_are_quiet(self):
         old = """
             import pytest
