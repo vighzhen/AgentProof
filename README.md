@@ -31,7 +31,7 @@ python -m agentproof --repo "../project" --base main --head feature --format jso
 
 ## 指定保护路径
 
-在可信基线的仓库根目录提交 `.agentproof.json`，或由调用者重复传入 `--protect PATH`。两者取并集。候选提交中修改或删除策略不会改变这次比较的保护范围。
+在可信基线的仓库根目录提交 `.agentproof.json`，或由调用者重复传入 `--protect PATH`。两者取并集。候选提交中修改或删除策略不会改变这次比较的保护范围。已存在且有效的基线策略也保护自身；比较会报告策略文件变化，但不会解析候选策略。仅在候选中首次添加策略不会自动成为提示，除非调用者显式保护该路径。
 
 ```json
 {"protected_paths": [".github/workflows", "policy/release.txt"]}
