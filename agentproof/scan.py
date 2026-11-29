@@ -194,14 +194,18 @@ def scan(repo, base, head, protect=(), *, coverage_pyproject=False):
         report["error"] = reason
         report["incomplete"].append({"path": ".", "side": "comparison", "reason": reason})
         paths.clear()
-    skipped_test_path = False
     for change in paths:
-        if not change.is_regular:
+        nonregular = change.nonregular_sides
+        if nonregular:
             report["skipped_nonregular"] += 1
-            skipped_test_path |= test_path(change.path)
+            if test_path(change.path):
+                report["incomplete"].extend(
+                    {"path": change.path, "side": side, "reason": "nonregular test path; source was not read"}
+                    for side in nonregular
+                )
             continue
         collect_python(repo, change, report, before, after, ambiguous)
-    test_incomplete = skipped_test_path or any(
+    test_incomplete = any(
         test_path(error["path"]) for error in report["incomplete"]
     )
     report["findings"].extend(compare(before, after, ambiguous, test_incomplete))
