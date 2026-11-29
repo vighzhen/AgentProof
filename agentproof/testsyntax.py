@@ -68,6 +68,9 @@ def skip_marker(decorator):
 def describe(function, class_skip=None):
     normalized = copy(function)
     normalized.name = ""
+    # A leading docstring is descriptive metadata, not a test-body assertion.
+    if ast.get_docstring(function, clean=False) is not None:
+        normalized.body = function.body[1:]
     normalized.decorator_list = []
     direct_skip = None
     for decorator in function.decorator_list:
