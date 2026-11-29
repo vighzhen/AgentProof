@@ -290,6 +290,21 @@ class TestEvidence(GitFixture):
         })
         self.assertEqual(self.report(base)["findings"], [])
 
+    def test_moved_test_with_only_a_docstring_change_is_not_reported_deleted(self):
+        base = self.commit({
+            "test_original.py": 'def test_old():\n    """Old intent."""\n    assert 7\n',
+            "test_other.py": 'def test_other():\n    assert 8\n    "old literal"\n',
+        })
+        head = self.commit({
+            "test_original.py": None,
+            "test_renamed.py": 'def test_new():\n    """Clarified intent."""\n    assert 7\n',
+            "test_other.py": None,
+            "test_changed.py": 'def test_changed():\n    assert 8\n    "new literal"\n',
+        })
+        findings = self.report(base, head)["findings"]
+        self.assertEqual([(f["rule"], f["test"]) for f in findings],
+                         [("AP-T002", "test_other")])
+
     def test_ambiguous_moves_and_duplicate_test_names_have_no_attributable_deletion(self):
         base = self.commit({
             "test_ambiguous.py": """
