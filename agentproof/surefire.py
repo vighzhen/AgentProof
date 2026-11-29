@@ -80,13 +80,20 @@ def compare(base_path, head_path, scope):
     (old_suite, old_cases), (new_suite, new_cases) = reports
     if old_suite != new_suite:
         raise ReportError("report suites differ; compare the same module and job")
+    ambiguous = {key for cases in (old_cases, new_cases) for key, status in cases.items()
+                 if status == "ambiguous"}
+    old_keys = old_cases.keys() - ambiguous
+    new_keys = new_cases.keys() - ambiguous
+    matched = old_keys & new_keys
+    comparison = {"matched": len(matched), "only_base": len(old_keys - new_keys),
+                  "only_head": len(new_keys - old_keys), "ambiguous": len(ambiguous)}
     findings = [
         {"level": "advisory", "classname": classname, "name": name,
          "base": "reported-pass", "head": "reported-skip"}
-        for classname, name in sorted(old_cases.keys() & new_cases.keys())
+        for classname, name in sorted(matched)
         if old_cases[classname, name] == "passed" and new_cases[classname, name] == "skipped"
     ]
-    return {"schema_version": 1, "scope": scope, "findings": findings}
+    return {"schema_version": 1, "scope": scope, "comparison": comparison, "findings": findings}
 
 
 def main(argv=None):
