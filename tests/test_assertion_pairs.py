@@ -197,3 +197,46 @@ class TestAssertionPairs(GitFixture):
                 ("test_literal_left", 2, 2, "is_true", "is_not_none"),
             ],
         )
+
+    def test_opposite_boolean_exclusion_weakens_identity_without_evaluation(self):
+        base_source = """
+            def test_enabled(flag):
+                assert flag is True
+
+            def test_disabled(flag):
+                assert False is flag
+
+            def test_wrong_polarity(flag):
+                assert flag is True
+
+            def test_numeric(flag):
+                assert flag is True
+
+            def test_call(flag):
+                assert flag is False
+        """
+        candidate = """
+            def test_enabled(flag):
+                assert False is not flag
+
+            def test_disabled(flag):
+                assert flag is not True
+
+            def test_wrong_polarity(flag):
+                assert flag is not True
+
+            def test_numeric(flag):
+                assert flag is not 0
+
+            def test_call(flag):
+                assert flag is not enabled()
+        """
+        base = self.commit({"test_opposite.py": base_source})
+        self.commit({"test_opposite.py": candidate})
+        self.assertEqual([
+            (f["test"], f["base_line"], f["head_line"], f["old_check"], f["new_check"])
+            for f in self.pairs(base)
+        ], [
+            ("test_disabled", 5, 5, "is_false", "is_not_true"),
+            ("test_enabled", 2, 2, "is_true", "is_not_false"),
+        ])

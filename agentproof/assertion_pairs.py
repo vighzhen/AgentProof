@@ -50,6 +50,10 @@ def identity_check(function, owner):
         kind = "is_false"
     elif isinstance(operator, ast.IsNot) and right.value is None:
         kind = "is_not_none"
+    elif isinstance(operator, ast.IsNot) and right.value is True:
+        kind = "is_not_true"
+    elif isinstance(operator, ast.IsNot) and right.value is False:
+        kind = "is_not_false"
     else:
         return None
     return IdentityCheck(left.id, kind, assertion.lineno, header(function),
@@ -106,7 +110,11 @@ def compare_assertions(path, old_ast, new_ast):
     findings = []
     for name in sorted(before.keys() & after.keys()):
         old, new = before[name], after[name]
-        if old.kind not in ("is_true", "is_false") or new.kind != "is_not_none":
+        wider_checks = {
+            "is_true": ("is_not_none", "is_not_false"),
+            "is_false": ("is_not_none", "is_not_true"),
+        }
+        if new.kind not in wider_checks.get(old.kind, ()):
             continue
         if (old.parameter != new.parameter or old.function_header != new.function_header
                 or old.class_header != new.class_header):
