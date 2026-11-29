@@ -28,18 +28,22 @@ def read_report(path):
 
     depth = 0
     suite = None
+    declared_tests = None
+    testcase_rows = 0
     case = None
     states = []
     cases = {}
 
     def start(tag, attributes):
-        nonlocal depth, suite, case, states
+        nonlocal depth, suite, declared_tests, testcase_rows, case, states
         depth += 1
         if depth == 1:
             suite = attributes.get("name")
             if tag != "testsuite" or not suite:
                 raise ReportError("expected one named testsuite")
+            declared_tests = attributes.get("tests")
         elif depth == 2 and tag == "testcase":
+            testcase_rows += 1
             case = (attributes.get("classname"), attributes.get("name"))
             if not all(case):
                 raise ReportError("testcase needs classname and name")
@@ -67,6 +71,12 @@ def read_report(path):
         parser.Parse(data, True)
     except (expat.ExpatError, LookupError, ValueError) as exc:
         raise ReportError("invalid report XML") from exc
+    if declared_tests is not None:
+        if not declared_tests.isascii() or not declared_tests.isdigit():
+            raise ReportError("invalid declared test count")
+        # Compare normalized decimal strings, without parsing unbounded integers.
+        if (declared_tests.lstrip("0") or "0") != str(testcase_rows):
+            raise ReportError("declared test count does not match testcase rows")
     return suite, cases
 
 

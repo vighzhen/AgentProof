@@ -68,6 +68,32 @@ class SurefireTests(unittest.TestCase):
                 self.assertEqual(report["findings"], [])
                 self.assertEqual(report.get("comparison"), expected)
 
+    def test_declared_total_counts_rows_not_distinct_test_identities(self):
+        before = suite(case("duplicate"), case("duplicate"), case("known"))
+        before = before.replace("<testsuite ", '<testsuite tests="3" ')
+        after = suite(case("known", "<skipped/>")).replace("<testsuite ", '<testsuite tests="1" ')
+        result = self.run_reports(before, after)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["comparison"]["ambiguous"], 1)
+        self.assertEqual([item["name"] for item in report["findings"]], ["known"])
+
+    def test_inconsistent_or_invalid_declared_total_is_incomplete(self):
+        before = suite(case("known"))
+        after = suite(case("known", "<skipped/>"))
+        for side in ("base", "head"):
+            for declaration in ("0", "2", "-1", "", "not-a-count", "\u0661", "9" * 5000):
+                with self.subTest(side=side, length=len(declaration)):
+                    modified = (before if side == "base" else after).replace(
+                        "<testsuite ", f'<testsuite tests="{declaration}" '
+                    )
+                    result = self.run_reports(modified if side == "base" else before,
+                                              modified if side == "head" else after)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn(f"incomplete: {side}:", result.stderr)
+                    self.assertNotIn("known", result.stderr)
+
     def test_incomplete_reports_do_not_emit_advisories(self):
         baseline = suite(case("a"))
         for candidate, error in (
