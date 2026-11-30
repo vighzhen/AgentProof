@@ -28,22 +28,22 @@ def read_report(path):
 
     depth = 0
     suite = None
-    declared_tests = None
-    testcase_rows = 0
+    declared_counts = {}
+    row_counts = dict.fromkeys(("tests", "skipped", "failures", "errors"), 0)
     case = None
     states = []
     cases = {}
 
     def start(tag, attributes):
-        nonlocal depth, suite, declared_tests, testcase_rows, case, states
+        nonlocal depth, suite, case, states
         depth += 1
         if depth == 1:
             suite = attributes.get("name")
             if tag != "testsuite" or not suite:
                 raise ReportError("expected one named testsuite")
-            declared_tests = attributes.get("tests")
+            declared_counts.update((key, attributes[key]) for key in row_counts if key in attributes)
         elif depth == 2 and tag == "testcase":
-            testcase_rows += 1
+            row_counts["tests"] += 1
             case = (attributes.get("classname"), attributes.get("name"))
             if not all(case):
                 raise ReportError("testcase needs classname and name")
@@ -54,6 +54,9 @@ def read_report(path):
     def end(tag):
         nonlocal depth, case
         if depth == 2 and case is not None:
+            for marker, key in (("skipped", "skipped"), ("failure", "failures"), ("error", "errors")):
+                if marker in states:
+                    row_counts[key] += 1
             # Repeated case identities are ambiguous regardless of status.
             status = "passed" if not states else "skipped" if states == ["skipped"] else "other"
             cases[case] = status if case not in cases else "ambiguous"
@@ -71,12 +74,14 @@ def read_report(path):
         parser.Parse(data, True)
     except (expat.ExpatError, LookupError, ValueError) as exc:
         raise ReportError("invalid report XML") from exc
-    if declared_tests is not None:
-        if not declared_tests.isascii() or not declared_tests.isdigit():
-            raise ReportError("invalid declared test count")
+    for key, declared in declared_counts.items():
+        counted = row_counts[key]
+        label = "test" if key == "tests" else key
+        if not declared.isascii() or not declared.isdigit():
+            raise ReportError(f"invalid declared {label} count")
         # Compare normalized decimal strings, without parsing unbounded integers.
-        if (declared_tests.lstrip("0") or "0") != str(testcase_rows):
-            raise ReportError("declared test count does not match testcase rows")
+        if (declared.lstrip("0") or "0") != str(counted):
+            raise ReportError(f"declared {label} count does not match testcase rows")
     return suite, cases
 
 
