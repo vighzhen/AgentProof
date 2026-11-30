@@ -121,6 +121,37 @@ class SurefireTests(unittest.TestCase):
         self.assertEqual(report["comparison"]["ambiguous"], 1)
         self.assertEqual([item["name"] for item in report["findings"]], ["known"])
 
+    def test_declared_failure_and_error_counts_cannot_hide_incomplete_evidence(self):
+        before = suite(case("known"))
+        after = suite(case("known", "<skipped/>"))
+        for attribute, marker in (("failures", "failure"), ("errors", "error")):
+            for side, report, declaration in (
+                ("base", before, "1"),
+                ("base", before, "not-a-count"),
+                ("head", suite(case("known", "<skipped/>"), case("other", f"<{marker}/>")), "0"),
+            ):
+                with self.subTest(attribute=attribute, side=side, declaration=declaration):
+                    modified = report.replace("<testsuite ", f'<testsuite {attribute}="{declaration}" ')
+                    result = self.run_reports(modified if side == "base" else before,
+                                              modified if side == "head" else after)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn(f"incomplete: {side}:", result.stderr)
+                    self.assertNotIn("known", result.stderr)
+
+    def test_final_failure_counts_do_not_treat_reruns_as_new_test_rows(self):
+        cases = (case("assertion", "<failure/><rerunFailure/>"),
+                 case("runtime", "<error/><rerunError/>"),
+                 case("flaky", "<flakyFailure/>"), case("known"))
+        before = suite(*cases).replace("<testsuite ", '<testsuite tests="4" failures="1" errors="1" ')
+        after = suite(*cases[:-1], case("known", "<skipped/>")).replace(
+            "<testsuite ", '<testsuite tests="4" failures="1" errors="1" skipped="1" ')
+        result = self.run_reports(before, after)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["comparison"]["matched"], 4)
+        self.assertEqual([item["name"] for item in report["findings"]], ["known"])
+
     def test_incomplete_reports_do_not_emit_advisories(self):
         baseline = suite(case("a"))
         for candidate, error in (
