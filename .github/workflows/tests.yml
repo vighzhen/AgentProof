@@ -19,3 +19,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests -v
+      - name: Run the README test-comparison demo
+        run: python examples/demo.py
+      - name: Run the README core-rules demo
+        run: python examples/core_demo.py

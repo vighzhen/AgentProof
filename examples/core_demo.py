@@ -76,9 +76,10 @@ def main():
             ".coveragerc": "[report]\nfail_under = 70\n",
             "counts.py": BROAD,
         })
-        compare(repo, "Protected path edited, coverage minimum lowered, exception swallowed",
+        compare(repo, "Policy removed, protected path edited, coverage lowered, exception swallowed",
                 base, candidate, 0, findings=(
-                    ("AP-P001", "policy/review.txt"), ("AP-P002", ".coveragerc"),
+                    ("AP-P001", ".agentproof.json"), ("AP-P001", "policy/review.txt"),
+                    ("AP-P002", ".coveragerc"),
                     ("AP-C001", "counts.py"),
                 ))
 
