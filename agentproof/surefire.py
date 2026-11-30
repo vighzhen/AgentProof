@@ -48,6 +48,9 @@ def read_report(path):
             if not all(case):
                 raise ReportError("testcase needs classname and name")
             states = []
+        elif tag.rsplit(" ", 1)[-1] in {"testsuite", "testsuites", "testcase"}:
+            # Do not silently discard rows from an unsupported report layout.
+            raise ReportError("nested suite or misplaced testcase")
         elif depth == 3 and case is not None and tag not in OUTPUT_TAGS:
             states.append(tag)
 

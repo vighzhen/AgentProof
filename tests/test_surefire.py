@@ -170,3 +170,34 @@ class SurefireTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertEqual(result.stdout, "")
                 self.assertIn(error, result.stderr)
+
+    def test_nested_suite_or_testcase_is_incomplete_even_without_declared_counts(self):
+        before = suite(case("known"))
+        skipped = case("known", "<skipped/>")
+        for unsupported in (
+            suite(suite(skipped, name="private-fixture")),
+            suite(f"<testsuites>{suite(skipped, name='private-fixture')}</testsuites>"),
+            suite(f"<rows>{skipped}</rows>"),
+            suite('<n:testcase xmlns:n="urn:fixture" classname="demo.PriceTest" name="known"/>'),
+            suite(case("parent", skipped)),
+        ):
+            for side in ("base", "head"):
+                with self.subTest(side=side, shape=unsupported):
+                    result = self.run_reports(unsupported if side == "base" else before,
+                                              unsupported if side == "head" else before)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(result.stderr.strip(),
+                                     f"incomplete: {side}: nested suite or misplaced testcase")
+
+    def test_console_output_that_mentions_report_tags_does_not_create_rows(self):
+        logs = (
+            "<system-out><![CDATA[<testsuite><testcase/></testsuite>]]></system-out>"
+            "<system-err>&lt;testcase/&gt;</system-err>"
+        )
+        before = suite('<properties><property name="os" value="demo"/></properties>',
+                       logs, case("known", logs))
+        after = suite(case("known", "<skipped/>" + logs))
+        result = self.run_reports(before, after)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([item["name"] for item in json.loads(result.stdout)["findings"]], ["known"])
