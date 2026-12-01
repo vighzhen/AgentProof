@@ -39,13 +39,13 @@ def read_report(path):
         depth += 1
         if depth == 1:
             suite = attributes.get("name")
-            if tag != "testsuite" or not suite:
+            if tag != "testsuite" or not suite or not suite.strip():
                 raise ReportError("expected one named testsuite")
             declared_counts.update((key, attributes[key]) for key in row_counts if key in attributes)
         elif depth == 2 and tag == "testcase":
             row_counts["tests"] += 1
             case = (attributes.get("classname"), attributes.get("name"))
-            if not all(case):
+            if any(not part or not part.strip() for part in case):
                 raise ReportError("testcase needs classname and name")
             states = []
         elif tag.rsplit(" ", 1)[-1] in {"testsuite", "testsuites", "testcase"}:

@@ -54,6 +54,26 @@ class SurefireTests(unittest.TestCase):
         })
         self.assertEqual(result.stderr, "")
 
+    def test_blank_identity_is_incomplete_without_normalizing_valid_names(self):
+        for label, invalid in (
+            ("suite", suite(case("valid"), name=" &#x9; ")),
+            ("classname", suite(case("valid", classname=" &#xA; "))),
+            ("name", suite(case("   "))),
+        ):
+            with self.subTest(label=label):
+                result = self.run_reports(invalid, invalid)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("incomplete: base:", result.stderr)
+                self.assertNotIn("valid", result.stderr)
+
+        result = self.run_reports(suite(case(" name ")), suite(case("name", "<skipped/>")))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["comparison"]["matched"], 0)
+        self.assertEqual(report["findings"], [])
+
+
     def test_empty_findings_distinguish_no_overlap_from_no_change(self):
         for candidate, expected in (
             (suite(case("a")), {"matched": 1, "only_base": 0, "only_head": 0, "ambiguous": 0}),
