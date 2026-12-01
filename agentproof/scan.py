@@ -179,13 +179,13 @@ def scan(repo, base, head, protect=(), *, coverage_pyproject=False):
         item = protected_finding(change, protected)
         if item is not None:
             report["findings"].append(item)
-        root_path = change.path.split("/", 1)[0]
-        if root_path in coverage_paths:
-            coverage_changed.add(root_path)
         # Identical regular blobs cannot contribute a source change or an unmatched test.
         # Keep their metadata findings above, but do not parse them or spend the path budget.
         if change.old_oid == change.new_oid and not change.nonregular_sides:
             continue
+        # A file/directory transition also changes the exact root entry in the recursive diff.
+        if change.path in coverage_paths:
+            coverage_changed.add(change.path)
         paired_python = (change.path.endswith(".py") and change.old_mode != "000000"
                          and change.new_mode != "000000" and change.old_oid != change.new_oid)
         if len(paths) <= MAX_FILES and (test_path(change.path) or paired_python):
