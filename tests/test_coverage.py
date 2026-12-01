@@ -148,3 +148,19 @@ class TestCoverage(GitFixture):
                 self.assertEqual(report["findings"], [])
                 self.assertEqual([(i["side"], i["path"]) for i in report["incomplete"]],
                                  [(side, ".coveragerc")])
+
+    def test_coverage_mode_only_change_keeps_protected_metadata_without_parsing(self):
+        base = self.commit({
+            ".agentproof.json": '{"protected_paths": [".coveragerc"]}\n',
+            ".coveragerc": "[report]\nfail_under = not-a-threshold\n",
+        })
+        self.git("update-index", "--chmod=+x", "--", ".coveragerc")
+        self.git("commit", "-qm", "mode only")
+        report = self.report(base)
+        self.assertEqual([(f["rule"], f["change_type"]) for f in report["findings"]],
+                         [("AP-P001", "mode_changed")])
+
+    def test_changes_inside_same_named_directory_do_not_compare_coverage(self):
+        base = self.commit({".coveragerc/note.txt": "old fixture\n"})
+        self.commit({".coveragerc/note.txt": "new fixture\n"})
+        self.assertEqual(self.report(base)["findings"], [])
