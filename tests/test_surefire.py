@@ -88,6 +88,27 @@ class SurefireTests(unittest.TestCase):
                 self.assertEqual(report["findings"], [])
                 self.assertEqual(report.get("comparison"), expected)
 
+    def test_suite_level_text_does_not_validate_a_partial_report(self):
+        before = suite(case("known"))
+        after = suite(case("known", "<skipped/>"))
+        for side in ("base", "head"):
+            for bare in ("private fixture note", "<![CDATA[private fixture note]]>", "&#160;"):
+                with self.subTest(side=side, form=bare[:2]):
+                    original = before if side == "base" else after
+                    damaged = original.replace("</testsuite>", bare + "</testsuite>")
+                    result = self.run_reports(damaged if side == "base" else before,
+                                              damaged if side == "head" else after)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(result.stderr.strip(),
+                                     f"incomplete: {side}: unexpected text in testsuite")
+        control = before.replace("</testsuite>", "\n\t<!-- allowed -->\n"
+                                 "<system-out>private fixture note</system-out></testsuite>")
+        result = self.run_reports(control, after)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(json.loads(result.stdout)["findings"]), 1)
+        self.assertNotIn("private fixture note", result.stdout + result.stderr)
+
     def test_declared_total_counts_rows_not_distinct_test_identities(self):
         before = suite(case("duplicate"), case("duplicate"), case("known"))
         before = before.replace("<testsuite ", '<testsuite tests="3" ')
