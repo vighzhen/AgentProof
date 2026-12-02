@@ -221,3 +221,26 @@ class SurefireTests(unittest.TestCase):
         result = self.run_reports(before, after)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([item["name"] for item in json.loads(result.stdout)["findings"]], ["known"])
+
+    def test_bare_testcase_text_is_not_passing_evidence(self):
+        valid = suite(case("known", "<skipped/>"))
+        for body in ("private-fixture", "<![CDATA[private-fixture]]>", "&#xA0;"):
+            for side in ("base", "head"):
+                with self.subTest(side=side, body=body):
+                    invalid = suite(case("known", body))
+                    result = self.run_reports(
+                        invalid if side == "base" else valid,
+                        invalid if side == "head" else valid,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(
+                        result.stderr.strip(),
+                        f"incomplete: {side}: unexpected text in testcase",
+                    )
+        result = self.run_reports(
+            suite(case("known", "\n\t<!-- local note -->\n<system-out>log</system-out>")),
+            valid,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([item["name"] for item in json.loads(result.stdout)["findings"]], ["known"])
