@@ -66,12 +66,17 @@ def read_report(path):
             case = None
         depth -= 1
 
+    def character_data(value):
+        if depth == 2 and case is not None and value.strip(" \t\r\n"):
+            raise ReportError("unexpected text in testcase")
+
     def reject_doctype(*_args):
         raise ReportError("document types are not supported")
 
     parser = expat.ParserCreate(namespace_separator=" ")
     parser.StartElementHandler = start
     parser.EndElementHandler = end
+    parser.CharacterDataHandler = character_data
     parser.StartDoctypeDeclHandler = reject_doctype
     try:
         parser.Parse(data, True)
