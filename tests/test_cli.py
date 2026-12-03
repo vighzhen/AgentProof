@@ -63,3 +63,55 @@ class CliTest(GitFixture):
         code, data = self.run_scan(base)
         self.assertEqual(code, 0)
         self.assertEqual(data["findings"], [])
+
+    def test_rebound_module_and_class_tests_do_not_assign_false_changes(self):
+        base = self.commit("""
+            import pytest
+
+            def test_module():
+                assert 1
+                assert 2
+
+            class TestSuite:
+                def test_method(self):
+                    assert 1
+                    assert 2
+
+            class TestReplaced:
+                def test_method(self):
+                    assert 1
+                    assert 2
+
+            def test_real():
+                assert 1
+                assert 2
+        """)
+        self.commit("""
+            import pytest
+
+            @pytest.mark.skip
+            def test_module():
+                assert 1
+            test_module = None
+
+            class TestSuite:
+                @pytest.mark.skip
+                def test_method(self):
+                    assert 1
+                test_method = None
+
+            class TestReplaced:
+                @pytest.mark.skip
+                def test_method(self):
+                    assert 1
+            TestReplaced = None
+
+            def test_real():
+                assert 1
+        """)
+        code, data = self.run_scan(base)
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            [(row["rule"], row["test"]) for row in data["findings"]],
+            [("AP-T001", "test_real")],
+        )

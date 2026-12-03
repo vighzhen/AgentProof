@@ -94,14 +94,44 @@ def test_definitions(tree):
                     yield node.name + "." + method.name, method, node
 
 
+def bindings_in(scope):
+    """Count bindings within a module or class, leaving nested definition bodies alone."""
+    counts = Counter()
+    pending = list(scope.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            counts[node.name] += 1
+            continue
+        if isinstance(node, ast.Lambda):
+            continue
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            counts[node.id] += 1
+        elif isinstance(node, ast.alias):
+            counts[node.asname or node.name.split(".")[0]] += 1
+        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and node.name:
+            counts[node.name] += 1
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            counts[node.rest] += 1
+        pending.extend(ast.iter_child_nodes(node))
+    return counts
+
+
 def tests_in(source):
     tree = source if isinstance(source, ast.Module) else ast.parse(source)
     entries = {}
+    module_bindings = bindings_in(tree)
+    ambiguous = {name for name, count in module_bindings.items()
+                 if name.startswith(("Test", "test_")) and count > 1}
     class_marks = {None: None}
+    class_bindings = {}
     for name, function, owner in test_definitions(tree):
         if owner not in class_marks:
             marks = (skip_marker(decorator) for decorator in owner.decorator_list)
             class_marks[owner] = next((mark for mark in marks if mark), None)
+            class_bindings[owner] = bindings_in(owner)
+        if owner is not None and class_bindings[owner][function.name] > 1:
+            ambiguous.add(name)
+        # Retain signatures of ambiguous definitions to suppress speculative move matching.
         entries.setdefault(name, []).append(describe(function, class_marks[owner]))
-    class_counts = Counter(node.name for node in tree.body if isinstance(node, ast.ClassDef))
-    return entries, {name for name, count in class_counts.items() if count > 1}
+    return entries, ambiguous

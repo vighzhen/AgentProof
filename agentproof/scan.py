@@ -64,14 +64,14 @@ def parse_python(source, include_tests):
 
 
 def remember_tests(path, old_index, new_index, before, after, ambiguous):
-    old, old_classes = old_index or ({}, set())
-    new, new_classes = new_index or ({}, set())
-    ambiguous_classes = old_classes | new_classes
+    old, old_ambiguous = old_index or ({}, set())
+    new, new_ambiguous = new_index or ({}, set())
+    ambiguous_names = old_ambiguous | new_ambiguous
     for name in old.keys() | new.keys():
         old_defs, new_defs = old.get(name, []), new.get(name, [])
-        # Two class bindings can make even disjoint method names ambiguous.
+        # A class rebinding can make even disjoint method names ambiguous.
         owner, separator, _ = name.partition(".")
-        if (separator and owner in ambiguous_classes) or len(old_defs) > 1 or len(new_defs) > 1:
+        if name in ambiguous_names or (separator and owner in ambiguous_names):
             ambiguous.update(test.fingerprint for test in old_defs + new_defs)
             continue
         key = (path, name)
