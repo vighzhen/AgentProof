@@ -60,6 +60,8 @@ def parse_python(source, include_tests):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         tree = ast.parse(source)
+        # AST parsing omits scope checks for return/break. Compile without execution.
+        compile(tree, "<git snapshot>", "exec", dont_inherit=True)
     return tree, tests_in(tree) if include_tests else None
 
 

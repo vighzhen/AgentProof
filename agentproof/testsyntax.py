@@ -105,6 +105,15 @@ def bindings_in(scope):
             continue
         if isinstance(node, ast.Lambda):
             continue
+        if isinstance(node, ast.AnnAssign) and node.value is None and isinstance(node.target, ast.Name):
+            # A bare annotation does not replace a module or class binding.
+            pending.append(node.annotation)
+            continue
+        if isinstance(node, ast.comprehension):
+            # Iteration targets are local; an assignment expression elsewhere may
+            # still bind in the enclosing scope.
+            pending.extend((node.iter, *node.ifs))
+            continue
         if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
             counts[node.id] += 1
         elif isinstance(node, ast.alias):
@@ -121,17 +130,25 @@ def tests_in(source):
     tree = source if isinstance(source, ast.Module) else ast.parse(source)
     entries = {}
     module_bindings = bindings_in(tree)
-    ambiguous = {name for name, count in module_bindings.items()
-                 if name.startswith(("Test", "test_")) and count > 1}
+    definitions = {node.name for node in tree.body if isinstance(node, (*FUNCTIONS, ast.ClassDef))}
+    # A test-shaped alias can still provide a collected test. Its removal or
+    # replacement cannot be inferred from absence of a local definition.
+    ambiguous = {
+        name for name, count in module_bindings.items()
+        if name.startswith(("Test", "test_")) and (count > 1 or name not in definitions)
+    }
     class_marks = {None: None}
-    class_bindings = {}
+    for owner in tree.body:
+        if not isinstance(owner, ast.ClassDef) or not owner.name.startswith("Test"):
+            continue
+        marks = (skip_marker(decorator) for decorator in owner.decorator_list)
+        class_marks[owner] = next((mark for mark in marks if mark), None)
+        methods = {node.name for node in owner.body if isinstance(node, FUNCTIONS)}
+        ambiguous.update(
+            f"{owner.name}.{name}" for name, count in bindings_in(owner).items()
+            if name.startswith("test_") and (count > 1 or name not in methods)
+        )
     for name, function, owner in test_definitions(tree):
-        if owner not in class_marks:
-            marks = (skip_marker(decorator) for decorator in owner.decorator_list)
-            class_marks[owner] = next((mark for mark in marks if mark), None)
-            class_bindings[owner] = bindings_in(owner)
-        if owner is not None and class_bindings[owner][function.name] > 1:
-            ambiguous.add(name)
         # Retain signatures of ambiguous definitions to suppress speculative move matching.
         entries.setdefault(name, []).append(describe(function, class_marks[owner]))
     return entries, ambiguous

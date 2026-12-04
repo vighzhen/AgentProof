@@ -268,3 +268,85 @@ class TestAssertionPairs(GitFixture):
             ("test_disabled", 5, 5, "is_false", "is_not_true"),
             ("test_enabled", 2, 2, "is_true", "is_not_false"),
         ])
+
+    def test_comprehension_targets_do_not_shadow_tests_but_walrus_does(self):
+        before = """
+            def test_visible(flag):
+                assert flag is True
+
+            snapshots = [test_visible for test_visible in ()]
+
+            def test_rebound(flag):
+                assert flag is True
+
+            snapshots = [(test_rebound := replacement) for replacement in (None,)]
+
+            class TestVisible:
+                def test_method(self, flag):
+                    assert flag is True
+
+                snapshots = {test_method: None for test_method in ()}
+
+            snapshots = (TestVisible for TestVisible in ())
+        """
+        base = self.commit({"test_comprehensions.py": before})
+        self.commit({"test_comprehensions.py": before.replace("is True", "is not None")})
+        self.assertEqual(
+            sorted(item["test"] for item in self.pairs(base)),
+            ["TestVisible.test_method", "test_visible"],
+        )
+
+    def test_annotation_without_assignment_does_not_shadow_a_test(self):
+        before = """
+            def test_visible(flag):
+                assert flag is True
+            test_visible: object
+
+            def test_hidden(flag):
+                assert flag is True
+            test_hidden: object = None
+
+            class TestExample:
+                def test_visible(self, flag):
+                    assert flag is True
+                test_visible: object
+
+                def test_hidden(self, flag):
+                    assert flag is True
+                test_hidden: object = None
+            TestExample: type
+        """
+        base = self.commit({"test_annotations.py": before})
+        self.commit({"test_annotations.py": before.replace("is True", "is not None")})
+        self.assertEqual(
+            sorted(item["test"] for item in self.pairs(base)),
+            ["TestExample.test_visible", "test_visible"],
+        )
+
+    def test_test_replaced_by_alias_is_not_reported_as_a_proven_deletion(self):
+        before = """
+            def test_alias(flag):
+                assert flag is True
+
+            def test_removed():
+                assert 2 + 2 == 4
+
+            class TestAlias:
+                def test_method(self, flag):
+                    assert flag is True
+        """
+        after = """
+            from helpers import check_flag as test_alias
+
+            class TestAlias:
+                from helpers import check_method as test_method
+        """
+        base = self.commit({"test_aliases.py": before})
+        self.commit({"test_aliases.py": after})
+        result = self.scan(base)
+        self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+        finds = json.loads(result.stdout)["findings"]
+        self.assertEqual(
+            [f["test"] for f in finds if f["rule"] == "AP-T002"],
+            ["test_removed"],
+        )
