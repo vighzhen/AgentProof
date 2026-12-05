@@ -350,3 +350,38 @@ class TestAssertionPairs(GitFixture):
             [f["test"] for f in finds if f["rule"] == "AP-T002"],
             ["test_removed"],
         )
+
+    def test_definition_headers_can_rebind_names_but_function_bodies_do_not(self):
+        before = """
+            def test_shadowed_default(flag):
+                assert flag is True
+            def helper_default(value=(test_shadowed_default := None)):
+                return value
+
+            def test_shadowed_decorator(flag):
+                assert flag is True
+            @(test_shadowed_decorator := (lambda function: function))
+            def helper_decorator():
+                return None
+
+            class TestShadowed:
+                def test_method(self, flag):
+                    assert flag is True
+            class HelperBase((TestShadowed := object)):
+                pass
+
+            class TestVisible:
+                def test_shadowed_keyword(self, flag):
+                    assert flag is True
+                def helper(self, *, value=(test_shadowed_keyword := None)):
+                    return value
+
+            def test_proven(flag):
+                assert flag is True
+            def helper_local():
+                test_proven = None
+                return test_proven
+        """
+        base = self.commit({"test_headers.py": before})
+        self.commit({"test_headers.py": before.replace("is True", "is not None")})
+        self.assertEqual([item["test"] for item in self.pairs(base)], ["test_proven"])

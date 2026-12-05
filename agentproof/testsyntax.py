@@ -100,8 +100,16 @@ def bindings_in(scope):
     pending = list(scope.body)
     while pending:
         node = pending.pop()
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        if isinstance(node, (*FUNCTIONS, ast.ClassDef)):
             counts[node.name] += 1
+            # Decorators, defaults and class bases/keywords are evaluated in
+            # this scope; the nested body is not part of this scope.
+            pending.extend(node.decorator_list)
+            if isinstance(node, ast.ClassDef):
+                pending.extend((*node.bases, *node.keywords))
+            else:
+                pending.extend(node.args.defaults)
+                pending.extend(default for default in node.args.kw_defaults if default is not None)
             continue
         if isinstance(node, ast.Lambda):
             continue
