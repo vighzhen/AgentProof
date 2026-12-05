@@ -100,18 +100,16 @@ def bindings_in(scope):
     pending = list(scope.body)
     while pending:
         node = pending.pop()
-        if isinstance(node, (*FUNCTIONS, ast.ClassDef)):
-            counts[node.name] += 1
-            # Decorators, defaults and class bases/keywords are evaluated in
-            # this scope; the nested body is not part of this scope.
-            pending.extend(node.decorator_list)
+        if isinstance(node, (*FUNCTIONS, ast.ClassDef, ast.Lambda)):
+            # Definition headers run in this scope; the nested body does not.
+            if not isinstance(node, ast.Lambda):
+                counts[node.name] += 1
+                pending.extend(node.decorator_list)
             if isinstance(node, ast.ClassDef):
                 pending.extend((*node.bases, *node.keywords))
             else:
                 pending.extend(node.args.defaults)
                 pending.extend(default for default in node.args.kw_defaults if default is not None)
-            continue
-        if isinstance(node, ast.Lambda):
             continue
         if isinstance(node, ast.AnnAssign) and node.value is None and isinstance(node.target, ast.Name):
             # A bare annotation does not replace a module or class binding.

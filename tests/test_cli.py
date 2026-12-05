@@ -115,3 +115,47 @@ class CliTest(GitFixture):
             [(row["rule"], row["test"]) for row in data["findings"]],
             [("AP-T001", "test_real")],
         )
+
+    def test_lambda_defaults_rebind_in_outer_scope_but_body_does_not(self):
+        base = self.commit("""
+            def replacement():
+                assert 1
+                assert 2
+
+            def test_position():
+                assert 1
+                assert 2
+
+            class TestExample:
+                def test_keyword(self):
+                    assert 1
+                    assert 2
+
+            def test_visible():
+                assert 1
+                assert 2
+        """)
+        self.commit("""
+            def replacement():
+                assert 1
+                assert 2
+
+            def test_position():
+                assert 1
+            callback = lambda value=(test_position := replacement): value
+
+            class TestExample:
+                def test_keyword(self):
+                    assert 1
+                callback = lambda *, value=(test_keyword := replacement): value
+
+            def test_visible():
+                assert 1
+            callback_local = lambda: (test_visible := replacement)
+        """)
+        code, data = self.run_scan(base)
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            [(row["rule"], row["test"], row["before"], row["after"]) for row in data["findings"]],
+            [("AP-T001", "test_visible", 2, 1)],
+        )
