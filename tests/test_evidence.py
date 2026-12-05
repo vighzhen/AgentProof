@@ -167,6 +167,58 @@ class TestEvidence(GitFixture):
         self.commit({"test_example.py": after.replace("paused", "new reason")})
         self.assertEqual(self.report(head)["findings"], [])
 
+    def test_pytest_skipif_multiple_literal_conditions_have_or_semantics(self):
+        path = "test_multi_skip.py"
+        base = self.commit({path: textwrap.dedent("""
+            import pytest
+
+            def test_multi():
+                assert True
+
+            class TestWholeClass:
+                def test_member(self):
+                    assert True
+
+            def test_all_false():
+                assert True
+
+            def test_dynamic():
+                assert True
+
+            def test_numeric():
+                assert True
+        """)})
+        head = self.commit({path: textwrap.dedent("""
+            import pytest
+
+            @pytest.mark.skipif(False, True, reason="maintenance")
+            def test_multi():
+                assert True
+
+            @pytest.mark.skipif(True, False, reason="scheduled")
+            class TestWholeClass:
+                def test_member(self):
+                    assert True
+
+            @pytest.mark.skipif(False, False, reason="normal")
+            def test_all_false():
+                assert True
+
+            @pytest.mark.skipif(platform_only, True, reason="environment")
+            def test_dynamic():
+                assert True
+
+            @pytest.mark.skipif(0, True, reason="outside the literal form")
+            def test_numeric():
+                assert True
+        """)})
+        report = self.report(base, head)
+        self.assertEqual(
+            {(f["rule"], f["test"], f["head_line"], f["marker"]) for f in report["findings"]},
+            {("AP-T003", "test_multi", 3, "pytest.mark.skipif"),
+             ("AP-T003", "TestWholeClass.test_member", 7, "pytest.mark.skipif")},
+        )
+
     def test_literal_unittest_condition_reports_class_and_method_markers(self):
         before = """
             import unittest

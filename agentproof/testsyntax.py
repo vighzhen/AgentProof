@@ -56,8 +56,9 @@ def skip_marker(decorator):
         if target.attr == "skip":
             return "pytest.mark.skip", decorator.lineno
         if (target.attr == "skipif" and isinstance(decorator, ast.Call)
-                and len(decorator.args) == 1 and isinstance(decorator.args[0], ast.Constant)
-                and decorator.args[0].value is True
+                and all(isinstance(arg, ast.Constant) and type(arg.value) is bool
+                        for arg in decorator.args)
+                and any(arg.value is True for arg in decorator.args)
                 and len(decorator.keywords) == 1 and decorator.keywords[0].arg == "reason"
                 and isinstance(decorator.keywords[0].value, ast.Constant)
                 and isinstance(decorator.keywords[0].value.value, str)):

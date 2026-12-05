@@ -72,7 +72,7 @@ AP-T004 对比布尔对象身份断言的两种放宽写法：基线要求普通
 
 AP-T004 允许断言之前有一个真正的函数文档字符串；其他表达式或语句仍不参与这项窄范围比较。
 
-扫描名称符合 `test_*.py` 或 `*_test.py` 的已变更普通文件。识别顶层 `test_*` 函数以及顶层 `Test*` 类中的 `test_*` 方法，包括异步定义。跳过规则按语法识别 `@pytest.mark.skip` 和 `@unittest.skip`，也识别其调用形式和类装饰器。已跳过的测试只改原因不会重复提示。另外识别 `@pytest.mark.skipif(True, reason=...)`，仅限单个字面布尔条件和字面字符串理由。另识别直接调用 `@unittest.skipIf(True, "...")` 和 `@unittest.skipUnless(False, "...")` 的写法，仅支持两项位置参数及字面字符串原因。别名、其他条件跳过、运行时调用和 `self.assertEqual` 等方法在当前范围之外。
+扫描名称符合 `test_*.py` 或 `*_test.py` 的已变更普通文件。识别顶层 `test_*` 函数以及顶层 `Test*` 类中的 `test_*` 方法，包括异步定义。跳过规则按语法识别 `@pytest.mark.skip` 和 `@unittest.skip`，也识别其调用形式和类装饰器。已跳过的测试只改原因不会重复提示。另外识别 `@pytest.mark.skipif(True, reason=...)` 和多个位置参数的写法：条件必须全部是布尔字面量、至少一个为 `True`，并提供字面字符串理由。另识别直接调用 `@unittest.skipIf(True, "...")` 和 `@unittest.skipUnless(False, "...")` 的写法，仅支持两项位置参数及字面字符串原因。别名、其他条件跳过、运行时调用和 `self.assertEqual` 等方法在当前范围之外。
 
 其中 `unittest.skip` 必须显式调用并提供单个 `reason` 参数（位置或关键字）；不把裸装饰器、参数展开或不匹配的参数形式当作跳过证据。
 
