@@ -56,8 +56,9 @@ def skip_marker(decorator):
         if target.attr == "skip":
             return "pytest.mark.skip", decorator.lineno
         if (target.attr == "skipif" and isinstance(decorator, ast.Call)
-                and len(decorator.args) == 1 and isinstance(decorator.args[0], ast.Constant)
-                and decorator.args[0].value is True
+                and all(isinstance(arg, ast.Constant) and type(arg.value) is bool
+                        for arg in decorator.args)
+                and any(arg.value is True for arg in decorator.args)
                 and len(decorator.keywords) == 1 and decorator.keywords[0].arg == "reason"
                 and isinstance(decorator.keywords[0].value, ast.Constant)
                 and isinstance(decorator.keywords[0].value.value, str)):
@@ -94,14 +95,67 @@ def test_definitions(tree):
                     yield node.name + "." + method.name, method, node
 
 
+def bindings_in(scope):
+    """Count bindings within a module or class, leaving nested definition bodies alone."""
+    counts = Counter()
+    pending = list(scope.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (*FUNCTIONS, ast.ClassDef, ast.Lambda)):
+            # Definition headers run in this scope; the nested body does not.
+            if not isinstance(node, ast.Lambda):
+                counts[node.name] += 1
+                pending.extend(node.decorator_list)
+            if isinstance(node, ast.ClassDef):
+                pending.extend((*node.bases, *node.keywords))
+            else:
+                pending.extend(node.args.defaults)
+                pending.extend(default for default in node.args.kw_defaults if default is not None)
+            continue
+        if isinstance(node, ast.AnnAssign) and node.value is None and isinstance(node.target, ast.Name):
+            # A bare annotation does not replace a module or class binding.
+            pending.append(node.annotation)
+            continue
+        if isinstance(node, ast.comprehension):
+            # Iteration targets are local; an assignment expression elsewhere may
+            # still bind in the enclosing scope.
+            pending.extend((node.iter, *node.ifs))
+            continue
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            counts[node.id] += 1
+        elif isinstance(node, ast.alias):
+            counts[node.asname or node.name.split(".")[0]] += 1
+        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and node.name:
+            counts[node.name] += 1
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            counts[node.rest] += 1
+        pending.extend(ast.iter_child_nodes(node))
+    return counts
+
+
 def tests_in(source):
     tree = source if isinstance(source, ast.Module) else ast.parse(source)
     entries = {}
+    module_bindings = bindings_in(tree)
+    definitions = {node.name for node in tree.body if isinstance(node, (*FUNCTIONS, ast.ClassDef))}
+    # A test-shaped alias can still provide a collected test. Its removal or
+    # replacement cannot be inferred from absence of a local definition.
+    ambiguous = {
+        name for name, count in module_bindings.items()
+        if name.startswith(("Test", "test_")) and (count > 1 or name not in definitions)
+    }
     class_marks = {None: None}
+    for owner in tree.body:
+        if not isinstance(owner, ast.ClassDef) or not owner.name.startswith("Test"):
+            continue
+        marks = (skip_marker(decorator) for decorator in owner.decorator_list)
+        class_marks[owner] = next((mark for mark in marks if mark), None)
+        methods = {node.name for node in owner.body if isinstance(node, FUNCTIONS)}
+        ambiguous.update(
+            f"{owner.name}.{name}" for name, count in bindings_in(owner).items()
+            if name.startswith("test_") and (count > 1 or name not in methods)
+        )
     for name, function, owner in test_definitions(tree):
-        if owner not in class_marks:
-            marks = (skip_marker(decorator) for decorator in owner.decorator_list)
-            class_marks[owner] = next((mark for mark in marks if mark), None)
+        # Retain signatures of ambiguous definitions to suppress speculative move matching.
         entries.setdefault(name, []).append(describe(function, class_marks[owner]))
-    class_counts = Counter(node.name for node in tree.body if isinstance(node, ast.ClassDef))
-    return entries, {name for name, count in class_counts.items() if count > 1}
+    return entries, ambiguous
