@@ -145,6 +145,12 @@ def module_skip_call(value):
                  and value.keywords[0].arg == "reason")
         if not (positional or named):
             return None
+        # A supplied reason must be proven to match pytest's string-or-None
+        # contract; unknown values cannot establish an unconditional skip.
+        reason = value.keywords[0].value if named else next(iter(value.args), None)
+        if reason is not None and not (isinstance(reason, ast.Constant)
+                                       and (reason.value is None or isinstance(reason.value, str))):
+            return None
     return mark
 
 

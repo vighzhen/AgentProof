@@ -32,7 +32,7 @@ class ModuleMarks(GitFixture):
             {(p, name, 10) for p in paths[:2] for name in ["test_one", "TestGroup.test_two"]},
         )
 
-    def test_module_skip_requires_a_valid_argument_shape(self):
+    def test_module_skip_requires_a_valid_argument_shape_and_explicit_reason(self):
         source = "import pytest\n\ndef test_example():\n    assert True\n"
         cases = {
             "test_empty.py": "pytest.mark.skip()",
@@ -42,6 +42,11 @@ class ModuleMarks(GitFixture):
             "test_double_positional.py": 'pytest.mark.skip("pause", "extra")',
             "test_duplicate_reason.py": 'pytest.mark.skip("pause", reason="extra")',
             "test_dynamic_expansion.py": "pytest.mark.skip(*args)",
+            "test_no_reason_value.py": "pytest.mark.skip(reason=None)",
+            "test_blank_reason.py": 'pytest.mark.skip(reason="")',
+            "test_int_reason.py": "pytest.mark.skip(reason=1)",
+            "test_list_reason.py": "[pytest.mark.skip([])]",
+            "test_unknown_reason.py": "pytest.mark.skip(reason=chosen_reason)",
         }
         base = self.commit(dict.fromkeys(cases, source))
         head = self.commit({path: source + f"\npytestmark = {expr}\n" for path, expr in cases.items()})
@@ -51,5 +56,6 @@ class ModuleMarks(GitFixture):
         self.assertEqual(data["incomplete"], [])
         self.assertEqual(
             {f["path"] for f in data["findings"] if f["rule"] == "AP-T003"},
-            {"test_empty.py", "test_positional.py", "test_reason.py"},
+            {"test_empty.py", "test_positional.py", "test_reason.py",
+             "test_no_reason_value.py", "test_blank_reason.py"},
         )
