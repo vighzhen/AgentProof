@@ -59,3 +59,35 @@ class ModuleMarks(GitFixture):
             {"test_empty.py", "test_positional.py", "test_reason.py",
              "test_no_reason_value.py", "test_blank_reason.py"},
         )
+
+    def test_pytest_skip_decorators_require_proven_valid_reasons(self):
+        prefix = 'import pytest\nchosen_reason = "maintenance"\n'
+        definitions = {
+            "function": "def test_one():\n    assert True\n",
+            "class": "class TestGroup:\n    def test_one(self):\n        assert True\n",
+        }
+        expressions = {
+            "bare": "pytest.mark.skip",
+            "none": "pytest.mark.skip(None)",
+            "text": 'pytest.mark.skip(reason="maintenance")',
+            "int": "pytest.mark.skip(reason=1)",
+            "list": "pytest.mark.skip([])",
+            "unknown": "pytest.mark.skip(reason=chosen_reason)",
+        }
+        base = self.commit({
+            f"test_{kind}_{name}.py": prefix + definition
+            for kind, definition in definitions.items() for name in expressions
+        })
+        head = self.commit({
+            f"test_{kind}_{name}.py": prefix + f"@{expr}\n" + definition
+            for kind, definition in definitions.items() for name, expr in expressions.items()
+        })
+        out = self.scan(base, head)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        data = json.loads(out.stdout)
+        self.assertEqual(data["incomplete"], [])
+        self.assertEqual(
+            {(f["path"], f["head_line"]) for f in data["findings"] if f["rule"] == "AP-T003"},
+            {(f"test_{kind}_{name}.py", 3)
+             for kind in definitions for name in ("bare", "none", "text")},
+        )

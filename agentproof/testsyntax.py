@@ -31,6 +31,25 @@ def bare_assertions(function):
     return count
 
 
+def pytest_skip_valid(value):
+    if not isinstance(value, ast.Call):
+        return True
+    # Invalid argument signatures raise instead of skipping the test.
+    positional = (not value.keywords and len(value.args) <= 1
+                  and not any(isinstance(arg, ast.Starred) for arg in value.args))
+    named = (not value.args and len(value.keywords) == 1
+             and value.keywords[0].arg == "reason")
+    if not (positional or named):
+        return False
+    # A supplied reason must be proven to match pytest's string-or-None
+    # contract; unknown values cannot establish an unconditional skip.
+    reason = value.keywords[0].value if named else next(iter(value.args), None)
+    if reason is not None and not (isinstance(reason, ast.Constant)
+                                   and (reason.value is None or isinstance(reason.value, str))):
+        return False
+    return True
+
+
 def skip_marker(decorator):
     target = decorator.func if isinstance(decorator, ast.Call) else decorator
     if not isinstance(target, ast.Attribute):
@@ -53,7 +72,7 @@ def skip_marker(decorator):
                 return f"unittest.{target.attr}", decorator.lineno
     if (isinstance(owner, ast.Attribute) and owner.attr == "mark"
             and isinstance(owner.value, ast.Name) and owner.value.id == "pytest"):
-        if target.attr == "skip":
+        if target.attr == "skip" and pytest_skip_valid(decorator):
             return "pytest.mark.skip", decorator.lineno
         if (target.attr == "skipif" and isinstance(decorator, ast.Call)
                 and all(isinstance(arg, ast.Constant) and type(arg.value) is bool
@@ -136,22 +155,7 @@ def bindings_in(scope):
 def module_skip_call(value):
     if not isinstance(value, ast.Call):
         return None
-    mark = skip_marker(value)
-    if mark and mark[0] == "pytest.mark.skip":
-        # Invalid argument signatures raise instead of skipping the test.
-        positional = (not value.keywords and len(value.args) <= 1
-                      and not any(isinstance(arg, ast.Starred) for arg in value.args))
-        named = (not value.args and len(value.keywords) == 1
-                 and value.keywords[0].arg == "reason")
-        if not (positional or named):
-            return None
-        # A supplied reason must be proven to match pytest's string-or-None
-        # contract; unknown values cannot establish an unconditional skip.
-        reason = value.keywords[0].value if named else next(iter(value.args), None)
-        if reason is not None and not (isinstance(reason, ast.Constant)
-                                       and (reason.value is None or isinstance(reason.value, str))):
-            return None
-    return mark
+    return skip_marker(value)
 
 
 def module_skip_marker(tree, bindings):
