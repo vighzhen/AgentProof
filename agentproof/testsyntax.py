@@ -133,6 +133,39 @@ def bindings_in(scope):
     return counts
 
 
+def module_skip_call(value):
+    if not isinstance(value, ast.Call):
+        return None
+    mark = skip_marker(value)
+    if mark and mark[0] == "pytest.mark.skip":
+        # Invalid argument signatures raise instead of skipping the test.
+        positional = (not value.keywords and len(value.args) <= 1
+                      and not any(isinstance(arg, ast.Starred) for arg in value.args))
+        named = (not value.args and len(value.keywords) == 1
+                 and value.keywords[0].arg == "reason")
+        if not (positional or named):
+            return None
+    return mark
+
+
+def module_skip_marker(tree, bindings):
+    # Only a single unconditional, explicit assignment is evidence.
+    if bindings["pytestmark"] != 1 or bindings["pytest"] != 1:
+        return None
+    imported = False
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            imported |= any(a.name == "pytest" and a.asname is None for a in node.names)
+        if not (imported and isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "pytestmark"):
+            continue
+        values = node.value.elts if isinstance(node.value, ast.List) else [node.value]
+        marks = [module_skip_call(v) for v in values]
+        if marks and all(mark is not None and mark[0].startswith("pytest.") for mark in marks):
+            return marks[0]
+    return None
+
+
 def tests_in(source):
     tree = source if isinstance(source, ast.Module) else ast.parse(source)
     entries = {}
@@ -144,12 +177,13 @@ def tests_in(source):
         name for name, count in module_bindings.items()
         if name.startswith(("Test", "test_")) and (count > 1 or name not in definitions)
     }
-    class_marks = {None: None}
+    module_mark = module_skip_marker(tree, module_bindings)
+    class_marks = {None: module_mark}
     for owner in tree.body:
         if not isinstance(owner, ast.ClassDef) or not owner.name.startswith("Test"):
             continue
         marks = (skip_marker(decorator) for decorator in owner.decorator_list)
-        class_marks[owner] = next((mark for mark in marks if mark), None)
+        class_marks[owner] = next((mark for mark in marks if mark), module_mark)
         methods = {node.name for node in owner.body if isinstance(node, FUNCTIONS)}
         ambiguous.update(
             f"{owner.name}.{name}" for name, count in bindings_in(owner).items()
