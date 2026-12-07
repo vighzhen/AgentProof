@@ -180,6 +180,9 @@ def tests_in(source):
     tree = source if isinstance(source, ast.Module) else ast.parse(source)
     entries = {}
     module_bindings = bindings_in(tree)
+    # A star import can add or replace names absent from the local AST.
+    if "*" in module_bindings:
+        return None
     definitions = {node.name for node in tree.body if isinstance(node, (*FUNCTIONS, ast.ClassDef))}
     # A test-shaped alias can still provide a collected test. Its removal or
     # replacement cannot be inferred from absence of a local definition.

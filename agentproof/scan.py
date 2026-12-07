@@ -91,7 +91,17 @@ def collect_python(repo, change, report, before, after, ambiguous):
     (old_tree, old_tests), (new_tree, new_tests) = (value or (None, None) for value in pair)
     if is_test:
         report["compared_files"] += 1
-        remember_tests(change.path, old_tests, new_tests, before, after, ambiguous)
+        unknown = [side for side, tree, tests in
+                   (("base", old_tree, old_tests), ("head", new_tree, new_tests))
+                   if tree is not None and tests is None]
+        if unknown:
+            report["incomplete"].extend(
+                {"path": change.path, "side": side,
+                 "reason": "wildcard import may replace collected test bindings"}
+                for side in unknown
+            )
+        else:
+            remember_tests(change.path, old_tests, new_tests, before, after, ambiguous)
     if old_tree is None or new_tree is None:
         return
     try:
