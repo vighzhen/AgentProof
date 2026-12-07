@@ -50,12 +50,12 @@ def pytest_skip_valid(value):
     return True
 
 
-def skip_marker(decorator):
+def skip_marker(decorator, frameworks=("pytest", "unittest")):
     target = decorator.func if isinstance(decorator, ast.Call) else decorator
     if not isinstance(target, ast.Attribute):
         return None
     owner = target.value
-    if isinstance(owner, ast.Name) and owner.id == "unittest":
+    if isinstance(owner, ast.Name) and owner.id == "unittest" and "unittest" in frameworks:
         if target.attr == "skip" and isinstance(decorator, ast.Call):
             positional = (len(decorator.args) == 1 and not decorator.keywords
                           and not isinstance(decorator.args[0], ast.Starred))
@@ -71,7 +71,8 @@ def skip_marker(decorator):
                     and isinstance(reason, ast.Constant) and isinstance(reason.value, str)):
                 return f"unittest.{target.attr}", decorator.lineno
     if (isinstance(owner, ast.Attribute) and owner.attr == "mark"
-            and isinstance(owner.value, ast.Name) and owner.value.id == "pytest"):
+            and isinstance(owner.value, ast.Name) and owner.value.id == "pytest"
+            and "pytest" in frameworks):
         if target.attr == "skip" and pytest_skip_valid(decorator):
             return "pytest.mark.skip", decorator.lineno
         if (target.attr == "skipif" and isinstance(decorator, ast.Call)
@@ -85,7 +86,7 @@ def skip_marker(decorator):
     return None
 
 
-def describe(function, class_skip=None):
+def describe(function, class_skip, frameworks):
     normalized = copy(function)
     normalized.name = ""
     # A leading docstring is descriptive metadata, not a test-body assertion.
@@ -94,7 +95,7 @@ def describe(function, class_skip=None):
     normalized.decorator_list = []
     direct_skip = None
     for decorator in function.decorator_list:
-        marker = skip_marker(decorator)
+        marker = skip_marker(decorator, frameworks)
         if marker is None:
             normalized.decorator_list.append(decorator)
         elif direct_skip is None:
@@ -190,19 +191,32 @@ def tests_in(source):
         name for name, count in module_bindings.items()
         if name.startswith(("Test", "test_")) and (count > 1 or name not in definitions)
     }
+    imports = {
+        alias.name: node.lineno for node in tree.body if isinstance(node, ast.Import)
+        for alias in node.names if alias.name in ("pytest", "unittest")
+        and alias.asname in (None, alias.name) and module_bindings[alias.name] == 1
+    }
+
+    def visible_frameworks(line, local=()):
+        return {name for name, imported in imports.items() if imported < line and name not in local}
+
     module_mark = module_skip_marker(tree, module_bindings)
     class_marks = {None: module_mark}
+    class_bindings = {None: ()}
     for owner in tree.body:
         if not isinstance(owner, ast.ClassDef) or not owner.name.startswith("Test"):
             continue
-        marks = (skip_marker(decorator) for decorator in owner.decorator_list)
+        frameworks = visible_frameworks(owner.lineno)
+        marks = (skip_marker(decorator, frameworks) for decorator in owner.decorator_list)
         class_marks[owner] = next((mark for mark in marks if mark), module_mark)
+        class_bindings[owner] = bindings_in(owner)
         methods = {node.name for node in owner.body if isinstance(node, FUNCTIONS)}
         ambiguous.update(
-            f"{owner.name}.{name}" for name, count in bindings_in(owner).items()
+            f"{owner.name}.{name}" for name, count in class_bindings[owner].items()
             if name.startswith("test_") and (count > 1 or name not in methods)
         )
     for name, function, owner in test_definitions(tree):
         # Retain signatures of ambiguous definitions to suppress speculative move matching.
-        entries.setdefault(name, []).append(describe(function, class_marks[owner]))
+        frameworks = visible_frameworks(function.lineno, class_bindings[owner])
+        entries.setdefault(name, []).append(describe(function, class_marks[owner], frameworks))
     return entries, ambiguous
