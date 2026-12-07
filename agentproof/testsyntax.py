@@ -166,7 +166,7 @@ def module_skip_marker(tree, bindings):
     imported = False
     for node in tree.body:
         if isinstance(node, ast.Import):
-            imported |= any(a.name == "pytest" and a.asname is None for a in node.names)
+            imported |= any(a.name == "pytest" and a.asname in (None, "pytest") for a in node.names)
         if not (imported and isinstance(node, ast.Assign) and len(node.targets) == 1
                 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "pytestmark"):
             continue
