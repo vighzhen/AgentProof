@@ -143,3 +143,30 @@ class MarkerBindings(GitFixture):
                 ("AP-T003", "test_async_base.py", "TestExample.test_check", "unittest.skip"),
             ],
         )
+
+    def test_module_skip_accepts_bare_pytest_mark(self):
+        before_source = """
+            import pytest
+
+            def test_value():
+                assert True
+        """
+        assignments = {
+            "test_bare.py": "pytestmark = pytest.mark.skip",
+            "test_list.py": 'pytestmark = [pytest.mark.skip, pytest.mark.skip(reason="note")]',
+            "test_conditional.py": 'pytestmark = pytest.mark.skipif(False, reason="note")',
+            "test_unknown.py": "pytestmark = [pytest.mark.skip, user_mark]",
+        }
+        before = self.commit({path: before_source for path in assignments})
+        after = self.commit({
+            path: before_source + "\n            " + assignment + "\n"
+            for path, assignment in assignments.items()
+        })
+        result = self.scan(before, after)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["incomplete"], [])
+        self.assertEqual(
+            [(entry["rule"], entry["path"], entry["test"]) for entry in report["findings"]],
+            [("AP-T003", "test_bare.py", "test_value"), ("AP-T003", "test_list.py", "test_value")],
+        )

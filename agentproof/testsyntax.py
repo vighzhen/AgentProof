@@ -153,12 +153,6 @@ def bindings_in(scope):
     return counts
 
 
-def module_skip_call(value):
-    if not isinstance(value, ast.Call):
-        return None
-    return skip_marker(value)
-
-
 def module_skip_marker(tree, bindings):
     # Only a single unconditional, explicit assignment is evidence.
     if bindings["pytestmark"] != 1 or bindings["pytest"] != 1:
@@ -171,7 +165,7 @@ def module_skip_marker(tree, bindings):
                 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "pytestmark"):
             continue
         values = node.value.elts if isinstance(node.value, ast.List) else [node.value]
-        marks = [module_skip_call(v) for v in values]
+        marks = [skip_marker(v, ("pytest",)) for v in values]
         if marks and all(mark is not None and mark[0].startswith("pytest.") for mark in marks):
             return marks[0]
     return None
