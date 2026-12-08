@@ -99,3 +99,47 @@ class MarkerBindings(GitFixture):
              ("TestPytest.test_pytest", "pytest.mark.skip"),
              ("TestUnit.test_unit", "unittest.skip")],
         )
+
+    def test_unittest_class_skip_recognizes_only_proven_imported_bases(self):
+        cases = {
+            "test_alias.py": (
+                "from unittest import TestCase as UnitBase\n", "UnitBase", "def"
+            ),
+            "test_async_base.py": (
+                "from unittest import IsolatedAsyncioTestCase\n",
+                "IsolatedAsyncioTestCase", "async def"
+            ),
+            "test_rebound.py": (
+                "from unittest import TestCase as UnitBase\nUnitBase = object\n",
+                "UnitBase", "def"
+            ),
+            "test_conditional.py": (
+                "if False:\n    from unittest import TestCase as UnitBase\n"
+                "else:\n    UnitBase = object\n", "UnitBase", "def"
+            ),
+            "test_relative.py": (
+                "from .unittest import TestCase as UnitBase\n", "UnitBase", "def"
+            ),
+        }
+
+        def make(mark):
+            return {
+                path: "import unittest\n" + prefix + "\n" + mark
+                + f"class TestExample({base}):\n    {definition} test_check(self):\n"
+                + "        assert True\n"
+                for path, (prefix, base, definition) in cases.items()
+            }
+
+        base = self.commit(make(""))
+        head = self.commit(make('@unittest.skip("maintenance")\n'))
+        result = self.scan(base, head)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["incomplete"], [])
+        self.assertEqual(
+            [(f["rule"], f["path"], f["test"], f["marker"]) for f in report["findings"]],
+            [
+                ("AP-T003", "test_alias.py", "TestExample.test_check", "unittest.skip"),
+                ("AP-T003", "test_async_base.py", "TestExample.test_check", "unittest.skip"),
+            ],
+        )

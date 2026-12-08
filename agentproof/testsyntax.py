@@ -200,6 +200,14 @@ def tests_in(source):
     def visible_frameworks(line, local=()):
         return {name for name, imported in imports.items() if imported < line and name not in local}
 
+    unittest_bases = {
+        alias.asname or alias.name: node.lineno
+        for node in tree.body if isinstance(node, ast.ImportFrom)
+        and node.module == "unittest" and node.level == 0
+        for alias in node.names if alias.name in ("TestCase", "IsolatedAsyncioTestCase")
+        and module_bindings[alias.asname or alias.name] == 1
+    }
+
     module_mark = module_skip_marker(tree, module_bindings)
     class_marks = {None: module_mark}
     class_bindings = {None: ()}
@@ -209,9 +217,12 @@ def tests_in(source):
         frameworks = visible_frameworks(owner.lineno)
         # unittest's class decorators only set attributes on the class.
         # pytest does not honor those attributes on ordinary test classes.
-        if not any(isinstance(base, ast.Attribute) and base.attr in ("TestCase", "IsolatedAsyncioTestCase")
-                   and isinstance(base.value, ast.Name) and base.value.id == "unittest"
-                   for base in owner.bases):
+        if not any(
+            (isinstance(base, ast.Attribute) and base.attr in ("TestCase", "IsolatedAsyncioTestCase")
+             and isinstance(base.value, ast.Name) and base.value.id == "unittest")
+            or (isinstance(base, ast.Name) and unittest_bases.get(base.id, owner.lineno) < owner.lineno)
+            for base in owner.bases
+        ):
             frameworks.discard("unittest")
         marks = (skip_marker(decorator, frameworks) for decorator in owner.decorator_list)
         class_marks[owner] = next((mark for mark in marks if mark), module_mark)
