@@ -207,6 +207,12 @@ def tests_in(source):
         if not isinstance(owner, ast.ClassDef) or not owner.name.startswith("Test"):
             continue
         frameworks = visible_frameworks(owner.lineno)
+        # unittest's class decorators only set attributes on the class.
+        # pytest does not honor those attributes on ordinary test classes.
+        if not any(isinstance(base, ast.Attribute) and base.attr in ("TestCase", "IsolatedAsyncioTestCase")
+                   and isinstance(base.value, ast.Name) and base.value.id == "unittest"
+                   for base in owner.bases):
+            frameworks.discard("unittest")
         marks = (skip_marker(decorator, frameworks) for decorator in owner.decorator_list)
         class_marks[owner] = next((mark for mark in marks if mark), module_mark)
         class_bindings[owner] = bindings_in(owner)

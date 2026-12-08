@@ -118,11 +118,11 @@ class TestEvidence(GitFixture):
         before = """
             import unittest
 
-            class TestGroup:
+            class TestGroup(unittest.TestCase):
                 def test_one(self):
                     assert 1
 
-                async def test_two(self):
+                def test_two(self):
                     assert 2
 
                 @unittest.skip("already skipped")
@@ -131,7 +131,7 @@ class TestEvidence(GitFixture):
         """
         base = self.commit({"test_group.py": before})
         after = textwrap.dedent(before).replace(
-            "class TestGroup:", '@unittest.skip("maintenance")\nclass TestGroup:'
+            "class TestGroup(unittest.TestCase):", '@unittest.skip("maintenance")\nclass TestGroup(unittest.TestCase):'
         )
         self.commit({"test_group.py": after})
         findings = self.report(base)["findings"]

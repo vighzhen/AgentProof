@@ -56,3 +56,46 @@ class MarkerBindings(GitFixture):
         report = json.loads(result.stdout)
         self.assertEqual(report["findings"], [])
         self.assertEqual(report["incomplete"], [])
+
+    def test_unittest_class_skip_requires_known_testcase_base(self):
+        original = '''
+            import unittest
+            import pytest
+
+            class TestPlain:
+                def test_plain(self):
+                    assert True
+
+            class TestUnit(unittest.TestCase):
+                def test_unit(self):
+                    assert True
+
+            class TestAsync(unittest.IsolatedAsyncioTestCase):
+                async def test_async(self):
+                    assert True
+
+            class TestPytest:
+                def test_pytest(self):
+                    assert True
+        '''
+        before = self.commit({"test_groups.py": original})
+        updated = original.replace(
+            "class TestPlain", '@unittest.skip("note")\n            class TestPlain'
+        ).replace(
+            "class TestUnit", '@unittest.skip("note")\n            class TestUnit'
+        ).replace(
+            "class TestAsync", '@unittest.skip("note")\n            class TestAsync'
+        ).replace(
+            "class TestPytest", '@pytest.mark.skip(reason="note")\n            class TestPytest'
+        )
+        after = self.commit({"test_groups.py": updated})
+        result = self.scan(before, after)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["incomplete"], [])
+        self.assertEqual(
+            [(f["test"], f["marker"]) for f in report["findings"]],
+            [("TestAsync.test_async", "unittest.skip"),
+             ("TestPytest.test_pytest", "pytest.mark.skip"),
+             ("TestUnit.test_unit", "unittest.skip")],
+        )
