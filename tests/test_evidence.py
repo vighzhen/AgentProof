@@ -17,6 +17,27 @@ class TestEvidence(GitFixture):
             self.assertEqual(data["incomplete"], [])
         return data
 
+    def test_renamed_decorated_test_retains_advisory_and_body_location(self):
+        path = "tests/test_sizes.py"
+        old = "import pytest\n@pytest.mark.parametrize('n', [1])\ndef test_small(n):\n    assert n > 0\n"
+        new = old.replace("[1]", "[1, 2]").replace("test_small", "test_more")
+        base = self.commit({path: old})
+        head = self.commit({path: new})
+        item, = self.report(base, head)["findings"]
+        self.assertEqual(item["rule"], "AP-T002")
+        self.assertIsNone(item["head_line"])
+        self.assertEqual(item["same_body_candidate"], {"test": "test_more", "line": 3})
+        skipped = new.replace("def test_more", "@pytest.mark.skip\ndef test_more")
+        skipped_head = self.commit({path: skipped})
+        items = self.report(base, skipped_head)["findings"]
+        self.assertCountEqual([f["rule"] for f in items], ["AP-T002", "AP-T003"])
+        for other in (new + new.replace("test_more", "test_other"),
+                      new.replace("> 0", "> 1"), new.replace("test_more(n)", "test_more(n, x)")):
+            candidate = self.commit({path: other})
+            item, = self.report(base, candidate)["findings"]
+            self.assertEqual(item["rule"], "AP-T002")
+            self.assertNotIn("same_body_candidate", item)
+
     def test_deletions_locate_whole_file_and_method_in_selected_commits(self):
         gone = "tests/test_[old] space.py"
         kept = "tests/test_items.py"

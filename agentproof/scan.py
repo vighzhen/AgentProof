@@ -150,6 +150,14 @@ def group_by_implementation(tests):
     return groups
 
 
+def body_groups(tests):
+    groups = defaultdict(list)
+    for key, test in tests.items():
+        path, name = key
+        groups[path, name.rpartition(".")[0], test.body_key].append(key)
+    return groups
+
+
 def compare(before, after, ambiguous, incomplete):
     findings = []
     for key in before.keys() & after.keys():
@@ -162,11 +170,22 @@ def compare(before, after, ambiguous, incomplete):
     # A skipped or unreadable changed test path could be the other half of a move.
     if not incomplete:
         old_groups, new_groups = group_by_implementation(before), group_by_implementation(after)
+        hints = {}
+        old_bodies, new_bodies = body_groups(before), body_groups(after)
+        for body in old_bodies.keys() & new_bodies.keys():
+            if len(old_bodies[body]) == len(new_bodies[body]) == 1:
+                source, target = old_bodies[body][0], new_bodies[body][0]
+                candidate = after[target]
+                if candidate.fingerprint not in ambiguous and candidate.fingerprint not in old_groups:
+                    hints[source] = {"test": target[1], "line": candidate.line}
         for digest in (old_groups.keys() | new_groups.keys()) - ambiguous:
             removed, added = old_groups[digest], new_groups[digest]
             if not added:
                 for key in removed:
-                    findings.append(finding("AP-T002", key, before[key].line, None))
+                    item = finding("AP-T002", key, before[key].line, None)
+                    if key in hints:
+                        item["same_body_candidate"] = hints[key]
+                    findings.append(item)
             elif not removed:
                 for key in added:
                     skip_added(findings, key, after[key])
@@ -273,6 +292,10 @@ def show(report):
         if item["rule"] == "AP-T002":
             side = "base"
             message = "baseline test definition has no matching candidate"
+            if "same_body_candidate" in item:
+                hint = item["same_body_candidate"]
+                message += (f"; same body at head line {hint['line']} {ascii(hint['test'])}"
+                            " (decorators differ; review required)")
         else:
             side = "head"
             if item["rule"] == "AP-T001":
