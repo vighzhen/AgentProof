@@ -1,10 +1,9 @@
 """Compare two narrowly defined identity checks without evaluating either operand."""
 import ast
-from collections import Counter
 from copy import copy
 from dataclasses import dataclass
 
-from .testsyntax import test_definitions
+from .testsyntax import bindings_in, test_definitions
 
 
 @dataclass(frozen=True)
@@ -63,29 +62,6 @@ def identity_check(function, owner):
         return None
     return IdentityCheck(left.id, kind, assertion.lineno, header(function),
                          header(owner) if owner is not None else None)
-
-
-def bindings_in(scope):
-    """Count bindings within a module or class, leaving nested definition bodies alone."""
-    counts = Counter()
-    pending = list(scope.body)
-    while pending:
-        node = pending.pop()
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            counts[node.name] += 1
-            continue
-        if isinstance(node, ast.Lambda):
-            continue
-        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
-            counts[node.id] += 1
-        elif isinstance(node, ast.alias):
-            counts[node.asname or node.name.split(".")[0]] += 1
-        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and node.name:
-            counts[node.name] += 1
-        elif isinstance(node, ast.MatchMapping) and node.rest:
-            counts[node.rest] += 1
-        pending.extend(ast.iter_child_nodes(node))
-    return counts
 
 
 def checks_in(tree):

@@ -60,18 +60,32 @@ def parse_python(source, include_tests):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         tree = ast.parse(source)
+        # AST parsing omits scope checks for return/break. Compile without execution.
+        compile(tree, "<git snapshot>", "exec", dont_inherit=True)
     return tree, tests_in(tree) if include_tests else None
 
 
-def remember_tests(path, old_index, new_index, before, after, ambiguous):
-    old, old_classes = old_index or ({}, set())
-    new, new_classes = new_index or ({}, set())
-    ambiguous_classes = old_classes | new_classes
+def classes_with_bases(tree):
+    if tree is None:
+        return set()
+    return {node.name for node in tree.body if isinstance(node, ast.ClassDef) and node.bases}
+
+
+def remember_tests(path, old_index, new_index, before, after, ambiguous, old_tree, new_tree):
+    old, old_ambiguous = old_index or ({}, set())
+    new, new_ambiguous = new_index or ({}, set())
+    ambiguous_names = old_ambiguous | new_ambiguous
+    old_derived, new_derived = classes_with_bases(old_tree), classes_with_bases(new_tree)
     for name in old.keys() | new.keys():
         old_defs, new_defs = old.get(name, []), new.get(name, [])
-        # Two class bindings can make even disjoint method names ambiguous.
+        # A class rebinding can make even disjoint method names ambiguous.
         owner, separator, _ = name.partition(".")
-        if (separator and owner in ambiguous_classes) or len(old_defs) > 1 or len(new_defs) > 1:
+        # Dropping a local override can expose an inherited method. Do not
+        # import the module or guess what its bases actually collect.
+        maybe_inherited = separator and (
+            (not old_defs and owner in old_derived) or (not new_defs and owner in new_derived)
+        )
+        if name in ambiguous_names or (separator and owner in ambiguous_names) or maybe_inherited:
             ambiguous.update(test.fingerprint for test in old_defs + new_defs)
             continue
         key = (path, name)
@@ -89,7 +103,17 @@ def collect_python(repo, change, report, before, after, ambiguous):
     (old_tree, old_tests), (new_tree, new_tests) = (value or (None, None) for value in pair)
     if is_test:
         report["compared_files"] += 1
-        remember_tests(change.path, old_tests, new_tests, before, after, ambiguous)
+        unknown = [side for side, tree, tests in
+                   (("base", old_tree, old_tests), ("head", new_tree, new_tests))
+                   if tree is not None and tests is None]
+        if unknown:
+            report["incomplete"].extend(
+                {"path": change.path, "side": side,
+                 "reason": "wildcard import may replace collected test bindings"}
+                for side in unknown
+            )
+        else:
+            remember_tests(change.path, old_tests, new_tests, before, after, ambiguous, old_tree, new_tree)
     if old_tree is None or new_tree is None:
         return
     try:
