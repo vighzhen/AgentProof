@@ -17,6 +17,17 @@ class TestEvidence(GitFixture):
             self.assertEqual(data["incomplete"], [])
         return data
 
+    def test_text_does_not_describe_module_mark_as_decorator(self):
+        path = "tests/test_module.py"
+        source = "import pytest\n\ndef test_ok():\n    assert True\n"
+        base = self.commit({path: source})
+        head = self.commit({path: source + "pytestmark = pytest.mark.skip\n"})
+        result = self.scan(base, head, "text")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("AP-T003 head 'tests/test_module.py':5", result.stdout)
+        self.assertIn("skip marker: pytest.mark.skip", result.stdout)
+        self.assertNotIn("decorator @", result.stdout)
+
     def test_renamed_decorated_test_retains_advisory_and_body_location(self):
         path = "tests/test_sizes.py"
         old = "import pytest\n@pytest.mark.parametrize('n', [1])\ndef test_small(n):\n    assert n > 0\n"

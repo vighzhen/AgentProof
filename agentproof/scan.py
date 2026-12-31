@@ -304,7 +304,7 @@ def show(report):
             if item["rule"] == "AP-T001":
                 message = f"bare assert count {item['before']} -> {item['after']}"
             else:
-                message = f"new explicit skip decorator @{item['marker']}"
+                message = f"new explicit skip marker: {item['marker']}"
         print(f"{item['rule']} {side} {ascii(item['path'])}:{item[side + '_line']} "
               f"{ascii(item['test'])}: {message}")
     for item in report["incomplete"]:
