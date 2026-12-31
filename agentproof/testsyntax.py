@@ -16,6 +16,7 @@ class Test:
     asserts: int
     skip: tuple[str, int] | None
     fingerprint: bytes
+    body_key: bytes
 
 
 def bare_assertions(function):
@@ -102,7 +103,14 @@ def describe(function, class_skip, frameworks, *, pytest_collected=True):
             direct_skip = marker
     # ast.dump omits source locations, so formatting and line shifts do not affect pairing.
     digest = sha256(ast.dump(normalized).encode("utf-8")).digest()
-    return Test(function.lineno, bare_assertions(function), direct_skip or class_skip, digest)
+    # A second, weaker key is only a review hint, never a replacement for pairing.
+    if normalized.decorator_list:
+        normalized.decorator_list = []
+        body_key = sha256(ast.dump(normalized).encode("utf-8")).digest()
+    else:
+        body_key = digest
+    return Test(function.lineno, bare_assertions(function), direct_skip or class_skip,
+                digest, body_key)
 
 
 def test_definitions(tree):
