@@ -67,7 +67,11 @@ def read_report(path):
         depth -= 1
 
     def character_data(value):
-        if depth == 2 and case is not None and value.strip(" \t\r\n"):
+        if not value.strip(" \t\r\n"):
+            return
+        if depth == 1:
+            raise ReportError("unexpected text in testsuite")
+        if depth == 2 and case is not None:
             raise ReportError("unexpected text in testcase")
 
     def reject_doctype(*_args):
