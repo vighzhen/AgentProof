@@ -31,7 +31,9 @@ class TestEvidence(GitFixture):
         skipped_head = self.commit({path: skipped})
         items = self.report(base, skipped_head)["findings"]
         self.assertCountEqual([f["rule"] for f in items], ["AP-T002", "AP-T003"])
-        for other in (new + new.replace("test_more", "test_other"),
+        duplicate = new.replace("test_more", "test_other")
+        shadowed = duplicate.replace("[1, 2]", "[3]") + duplicate.replace("[1, 2]", "[4]")
+        for other in (new + duplicate, new + shadowed,
                       new.replace("> 0", "> 1"), new.replace("test_more(n)", "test_more(n, x)")):
             candidate = self.commit({path: other})
             item, = self.report(base, candidate)["findings"]

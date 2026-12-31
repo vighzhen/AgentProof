@@ -87,6 +87,9 @@ def remember_tests(path, old_index, new_index, before, after, ambiguous, old_tre
         )
         if name in ambiguous_names or (separator and owner in ambiguous_names) or maybe_inherited:
             ambiguous.update(test.fingerprint for test in old_defs + new_defs)
+            # Scoped tuples cannot suppress the original byte-digest findings.
+            ambiguous.update((path, name.rpartition(".")[0], test.body_key)
+                             for test in old_defs + new_defs)
             continue
         key = (path, name)
         if old_defs:
@@ -172,7 +175,7 @@ def compare(before, after, ambiguous, incomplete):
         old_groups, new_groups = group_by_implementation(before), group_by_implementation(after)
         hints = {}
         old_bodies, new_bodies = body_groups(before), body_groups(after)
-        for body in old_bodies.keys() & new_bodies.keys():
+        for body in (old_bodies.keys() & new_bodies.keys()) - ambiguous:
             if len(old_bodies[body]) == len(new_bodies[body]) == 1:
                 source, target = old_bodies[body][0], new_bodies[body][0]
                 candidate = after[target]
