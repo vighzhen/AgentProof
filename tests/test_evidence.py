@@ -177,6 +177,30 @@ class TestEvidence(GitFixture):
             ("AP-T003", "TestGroup.test_two", "unittest.skip", 3),
         })
 
+    def test_keyword_skipif_requires_literal_true_and_string_reason(self):
+        conditions = [
+            'condition=True, reason="paused"',
+            'reason="paused", condition=True',
+            'condition=False, reason="run"',
+            'condition=bool(1), reason="dynamic"',
+            'condition=True, reason=str(1)',
+            'condition=True',
+            'False, condition=True, reason="mixed"',
+        ]
+        def source(marked):
+            lines = ["import pytest"]
+            for i, args in enumerate(conditions):
+                if marked:
+                    lines.append(f"@pytest.mark.skipif({args})")
+                lines.append(f"def test_case_{i}(): assert True")
+            return "\n".join(lines) + "\n"
+
+        base = self.commit({"test_kw.py": source(False)})
+        self.commit({"test_kw.py": source(True)})
+        findings = self.report(base)["findings"]
+        self.assertEqual([(f["rule"], f["test"], f["head_line"]) for f in findings],
+                         [("AP-T003", "test_case_0", 2), ("AP-T003", "test_case_1", 4)])
+
     def test_literal_true_skipif_reports_the_new_marker_only(self):
         before = """
             import pytest

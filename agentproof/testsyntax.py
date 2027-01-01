@@ -77,6 +77,14 @@ def skip_marker(decorator, frameworks=("pytest", "unittest")):
         if target.attr == "skip" and pytest_skip_valid(decorator):
             return "pytest.mark.skip", decorator.lineno
         if (target.attr == "skipif" and isinstance(decorator, ast.Call)
+                and not decorator.args and len(decorator.keywords) == 2):
+            named_args = {kw.arg: kw.value for kw in decorator.keywords}
+            condition = named_args.get("condition")
+            reason = named_args.get("reason")
+            if (isinstance(condition, ast.Constant) and condition.value is True
+                    and isinstance(reason, ast.Constant) and isinstance(reason.value, str)):
+                return "pytest.mark.skipif", decorator.lineno
+        if (target.attr == "skipif" and isinstance(decorator, ast.Call)
                 and all(isinstance(arg, ast.Constant) and type(arg.value) is bool
                         for arg in decorator.args)
                 and any(arg.value is True for arg in decorator.args)
