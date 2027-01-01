@@ -101,6 +101,6 @@ python -m agentproof.surefire --base before.xml --head after.xml --scope checkou
 
 两份报告应来自同一模块、同一测试任务配置，由操作者核对；`--scope` 只是标签，套件名一致也不能证明来源一致。仅比较两边均唯一出现、类名和测试名相同，且从报告中的普通通过变为明确跳过的用例。缺失、同名重复和重试结果不推断为删除或跳过；跳过也不等于修改了源码注解。只读两份本地单套件 XML，每份最多 1 MiB，拒绝 DTD，不输出环境属性、运行日志或堆栈。套件声明的用例总数、跳过数、失败数或错误数与明细行不一致时，返回未完成，不生成提示。结果与原有 Git 检查相互独立。[可运行示例](examples/junit-assumption/README.md)既包含真实 Maven Surefire 3.5.4 验证，也提供 JUnit Platform Console 路径。这里只验证了固定工具组合，不推断所有 Surefire 版本、插件或项目布局都兼容。
 
-`comparison` 显示成功配对（`matched`）、只在基线或候选出现（`only_base` / `only_head`）和任一侧重复而无法归因（`ambiguous`）的用例标识数量。四类互斥；只在一侧出现不代表测试被删除或新增。如果没有配对，空告警不能解读为没有变化。
+`comparison` 显示成功配对（`matched`）、只在基线或候选出现（`only_base` / `only_head`）和任一侧重复而无法归因（`ambiguous`）的用例标识数量。四类互斥；只在一侧出现不代表测试被删除或新增。如果没有配对，空告警不能解读为没有变化。例如，基线两个用例都通过，候选只报告其中一个且通过：`matched=1`、`only_base=1`、`findings=[]`。先核对测试筛选条件和报告是否收全，不能据此断言另一个用例被跳过。
 
 如果报告声明 `tests`、`skipped`、`failures` 或 `errors`，统计须与直属 `testcase` 行和其中直属的结果标记相符。重复用例计入报告行数，但不参与配对；重试标记不计入最终失败或错误数。声明有误时退出码为 2，不输出比较结论。
