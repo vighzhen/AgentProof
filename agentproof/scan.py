@@ -266,7 +266,7 @@ def scan(repo, base, head, protect=(), *, coverage_pyproject=False):
 
 def show(report):
     print(f"base {report['base']} -> head {report['head']}")
-    print(f"{report['compared_files']} test path(s), {report['compared_python_pairs']} Python pair(s), "
+    print(f"{report['compared_files']} Python test path(s) compared, {report['compared_python_pairs']} Python pair(s), "
           f"{len(report['findings'])} advisory finding(s), "
           f"{report['skipped_nonregular']} nonregular path(s) skipped")
     for item in report["findings"]:

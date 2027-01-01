@@ -17,6 +17,13 @@ class TestEvidence(GitFixture):
             self.assertEqual(data["incomplete"], [])
         return data
 
+    def test_text_labels_python_scope_for_non_python_tests(self):
+        base = self.commit({"sample_test.go": "package sample\n"})
+        head = self.commit({"sample_test.go": "package sample\n// changed\n"})
+        result = self.scan(base, head, "text")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("0 Python test path(s) compared", result.stdout)
+
     def test_text_does_not_describe_module_mark_as_decorator(self):
         path = "tests/test_module.py"
         source = "import pytest\n\ndef test_ok():\n    assert True\n"
