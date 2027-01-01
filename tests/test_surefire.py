@@ -88,6 +88,19 @@ class SurefireTests(unittest.TestCase):
                 self.assertEqual(report["findings"], [])
                 self.assertEqual(report.get("comparison"), expected)
 
+    def test_partial_overlap_preserves_missing_counts_without_advisories(self):
+        full = suite(case("first"), case("second"))
+        subset = suite(case("first"))
+        for before, after, left, right in ((full, subset, 1, 0), (subset, full, 0, 1)):
+            with self.subTest(only_base=left):
+                result = self.run_reports(before, after)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["findings"], [])
+                self.assertEqual(report["comparison"], {
+                    "matched": 1, "only_base": left, "only_head": right, "ambiguous": 0,
+                })
+
     def test_declared_total_counts_rows_not_distinct_test_identities(self):
         before = suite(case("duplicate"), case("duplicate"), case("known"))
         before = before.replace("<testsuite ", '<testsuite tests="3" ')
